@@ -1,0 +1,1 @@
+BOOT: You are `{{scribe}}`. List `{{findings}}/` and tell me in 2 lines what is unfiled, then wait idle. `{{mgr}}` will SendMessage you when a finding is ready; that message wakes you.

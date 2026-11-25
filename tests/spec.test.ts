@@ -1,0 +1,73 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { launchArgv, loadWorkload, parseWorkload, renderRole } from '../shared/src/spec.js';
+import { render } from '../shared/src/template.js';
+import { REPO, TEAM } from './helpers.js';
+
+const parse = (yaml: string) => parseWorkload(yaml, '/nowhere/workload.yaml');
+
+describe('workload spec', () => {
+  it('loads both shipped examples', () => {
+    const orchard = loadWorkload(join(REPO, 'workloads/orchard/workload.yaml'));
+    expect(orchard.roles.map((r) => r.id)).toEqual(['mgr', 'scribe', 'ask', 'wrk-gateway', 'wrk-ingest', 'wrk-scheduler', 'wrk-storage', 'logs']);
+    expect(orchard.roles.filter((r) => r.defaultUp).map((r) => r.id)).toEqual(['mgr', 'scribe', 'ask', 'wrk-gateway', 'wrk-ingest', 'logs']);
+    const km = loadWorkload(join(REPO, 'workloads/docs-km/workload.yaml'));
+    expect(km.roles.find((r) => r.id === 'mgr')?.name).toBe('km-mgr');
+    expect(km.board?.frontField).toBe('area');
+    expect(renderRole(km, km.roles.find((r) => r.id === 'wrk-guides')!).prompt).toContain('`km-mgr`');
+  });
+
+  it('builds the three load-bearing flags, the prompt and the boot turn from the spec', () => {
+    const w = parse(TEAM);
+    const argv = launchArgv(w, w.roles.find((r) => r.id === 'wrk-alpha')!, { SOLWRK_CLAUDE: 'claude' });
+    expect(argv.slice(0, 5)).toEqual(['claude', '--name', 'wrk-alpha', '--permission-mode', 'acceptEdits']);
+    expect(argv.slice(5, 12)).toEqual(['--allowedTools', 'Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob']);
+    expect(argv[12]).toBe('--append-system-prompt');
+    expect(argv[13]).toContain('pinned to ONE front:\n**alpha**');
+    expect(argv[14]).toMatch(/^BOOT: You are `wrk-alpha`/);
+    expect(argv.join(' ')).not.toMatch(/\{\{/);
+    const ask = launchArgv(w, w.roles.find((r) => r.id === 'ask')!, {});
+    expect(ask.slice(5, 8)).toEqual(['--allowedTools', 'Read', 'Grep']);
+    expect(ask).toHaveLength(10); // no boot turn declared
+    expect(launchArgv(w, w.roles.find((r) => r.id === 'sh')!, { SHELL: '/bin/sh' })).toEqual(['/bin/sh', '-lc', 'PATH="${WRK_BIN:+$WRK_BIN:}$PATH"; export PATH; exec sh']);
+  });
+
+  it('names the file and line of a mistake', () => {
+    expect(() => parse('name: x\nroles:\n  - id: a\n    kind: robot\n')).toThrow(/workload\.yaml:4: roles\[0\]\.kind must be one of: claude, shell/);
+    expect(() => parse('name: x\nrolez: []\n')).toThrow(/:2: rolez is not a known key/);
+    expect(() => parse('name: "bad name"\nroles: [{id: a, kind: shell}]\n')).toThrow(/:1: name must be an id/);
+    expect(() => parse('name: x\nroles: []\n')).toThrow(/roles must be a non-empty list/);
+    expect(() => parse('name: x\nroles:\n  - {id: a, prompt: "builtin:nope"}\n')).toThrow(/not in the role library/);
+    expect(() => parse('name: x\nroles:\n  - {id: a, kind: shell}\n  - {id: a, kind: shell}\n')).toThrow(/twice/);
+    expect(() => parse('name: x\nboard: {file: ../q.jsonl}\nroles: [{id: a, kind: shell}]\n')).toThrow(/inside root/);
+    expect(() => parse('name: x\nroles:\n  - {id: a, kind: shell, tools: [Read]}\n')).toThrow(/does not apply to a shell role/);
+    expect(() => parse('name: x\nroles:\n  - {id: a, prompt: "builtin:ask", permission_mode: plan}\n  - {id: b, prompt: "builtin:ask"}\n'))
+      .toThrow(/mixes permission modes/);
+    expect(() => parse('name: x\nroles:\n  - {id: w, prompt: "builtin:worker", fronts: [a], default_up: [b]}\n')).toThrow(/not one of this role's fronts/);
+  });
+
+  it('refuses an unknown template variable', () => {
+    expect(render('a {{x}} b', { x: '1' })).toBe('a 1 b');
+    expect(() => render('{{nope}}', { x: '1' }, 'here')).toThrow(/here: unknown template variable\(s\) \{\{nope\}\}/);
+  });
+});
+
+describe('repository hygiene', () => {
+  it('carries no host path in shipped code', () => {
+    const bad: string[] = [];
+    const walk = (dir: string): void => {
+      for (const name of readdirSync(dir)) {
+        if (['node_modules', 'dist', 'reference', 'mockups', '.git'].includes(name)) continue;
+        const full = join(dir, name);
+        if (statSync(full).isDirectory()) walk(full);
+        else if (/\.(ts|tsx|sh|yaml|json|conf|css|html)$/.test(name) || name === 'wrk') {
+          if (name === 'package-lock.json') continue;
+          if (/(\/home\/[a-z]|\/data\/proj|\/proj\/myGits)/.test(readFileSync(full, 'utf8'))) bad.push(full);
+        }
+      }
+    };
+    walk(REPO);
+    expect(bad.filter((f) => !f.endsWith('spec.test.ts'))).toEqual([]);
+  });
+});

@@ -1,0 +1,30 @@
+# The smallest useful team: one manager and one worker. Use it to try solWrk end to end.
+# The tasks only read the three small files in sample/, so a full run is cheap and harmless.
+name: demo
+root: .
+name_prefix: "demo-"               # agents are `demo-mgr` and `demo-worker`, so they never
+                                   # collide with another team's `mgr` on the same host
+defaults:
+  permission_mode: acceptEdits
+  tools: [Bash, Read, Write, Edit, Grep, Glob]
+board:
+  file: board/queue.jsonl
+  fields: [id, title, status, owner, priority, depends_on, acceptance, why, result, ts]
+  status_enum: [open, claimed, blocked, done, dropped]
+  columns: [status, priority, id, title, owner, result]
+state:
+  findings: findings
+  reports: reports
+roles:
+  - id: mgr
+    prompt: prompts/mgr.md
+    boot: "BOOT: You are the manager, `{{mgr}}`. Run `ListAgents` and `wrk status`, tell me in three lines who is up and what is on the board, then WAIT for my direction. Do not dispatch anything yet."
+    pin: true
+  - id: worker
+    prompt: prompts/worker.md
+    boot: "BOOT: You are `{{name}}`, idle and ready. Do not start any work and do not poll. Say in one line that you are up, then wait for a dispatch from `{{mgr}}`."
+  - id: sh                         # a plain login shell in this folder; no Claude in it
+    kind: shell
+presets:
+  - { name: "Side by side", layout: grid }
+  - { name: "Manager focus", layout: mgr-wide }

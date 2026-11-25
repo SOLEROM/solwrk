@@ -1,0 +1,2 @@
+{"id":"d001","title":"Inventory the guides and mark stale pages","area":"guides","status":"open","priority":1,"depends_on":[],"acceptance":"one row per guide: current or stale, and why","ts":"2026-11-25T09:00:00.000Z"}
+{"id":"d002","title":"Check API pages against the source","area":"api-docs","status":"open","priority":1,"depends_on":[],"acceptance":"each mismatch listed with file and line","ts":"2026-11-25T09:00:01.000Z"}

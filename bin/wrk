@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# wrk — the solWrk runner. Thin wrapper around the compiled CLI.
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+cli="$here/../dist/runner/src/cli.js"
+[ -f "$cli" ] || { echo "wrk: not built yet. Run: $here/../install.sh" >&2; exit 1; }
+exec node "$cli" "$@"

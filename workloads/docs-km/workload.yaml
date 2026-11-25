@@ -1,0 +1,33 @@
+# A second, different team from the same machinery: keep a documentation wiki current.
+# Fronts are doc areas instead of subsystems; the board uses `area` instead of `target`.
+name: docs-km
+root: .
+name_prefix: "km-"                 # so this team's `km-mgr` never collides with another workload's `mgr`
+defaults:
+  permission_mode: acceptEdits
+  tools: [Read, Write, Edit, Grep, Glob]
+board:
+  file: board/queue.jsonl
+  fields: [id, title, area, status, owner, priority, depends_on, acceptance, why, result, ts]
+  status_enum: [open, claimed, blocked, done, dropped]
+  front_field: area
+  columns: [status, priority, area, id, title]
+state:
+  findings: inbox
+  reports: reports
+  wiki: wiki
+roles:
+  - id: mgr
+    prompt: builtin:mgr
+    boot: builtin:mgr
+    pin: true
+  - id: scribe
+    prompt: builtin:scribe
+    boot: builtin:scribe
+  - id: wrk
+    prompt: builtin:worker
+    boot: builtin:worker
+    fronts: [guides, api-docs]
+  - id: sh                         # a plain login shell beside the agents
+    kind: shell
+    default_up: false

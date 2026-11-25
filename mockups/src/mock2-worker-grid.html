@@ -1,0 +1,63 @@
+<!doctype html><html><head><meta charset="utf-8"><title>mock2-worker-grid</title>
+<link rel="stylesheet" href="mock.css"></head><body><div class="app"><div class="top"><span class="logo">sol<b>Wrk</b></span>
+<span class="crumb">orchard-platform / <b>orchard</b></span><span class="sp"></span>
+<span class="pill"><span class="dot up"></span>tmux socket: solwrk</span>
+<span class="pill">5 of 7 roles up · 1 exited</span><span class="pill">127.0.0.1:6009 · signed in</span></div>
+<div class="main"><div class="side"><div class="sh">Workloads</div>
+<div class="row l0"><span class="car">▾</span><span class="nm">orchard</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">mgr</span><span class="act a">needs you</span><span class="eye">·</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">scribe</span><span class="act w">working</span><span class="eye">·</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">ask</span><span class="act i">idle</span><span class="eye">·</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">wrk-gateway</span><span class="act i">idle</span><span class="eye">●</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">wrk-ingest</span><span class="act w">working</span><span class="eye">●</span></div>
+<div class="row  off"><span class="dot mi"></span><span class="nm">wrk-scheduler</span><span class="eye">●</span></div>
+<div class="row  sel "><span class="dot ex"></span><span class="nm">wrk-storage</span><span class="eye">●</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">logs (shell)</span><span class="eye">●</span></div>
+<div class="row l0" style="margin-top:6px"><span class="car">▸</span><span class="nm" style="color:var(--dim)">docs-km</span><span class="act i">stopped</span></div>
+<div class="sh">Other terminals</div>
+<div class="row  "><span class="dot up"></span><span class="nm">build-watch</span><span class="eye">·</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">scratch</span><span class="eye">·</span></div>
+<div class="sh">Project files <span class="sp" style="flex:1"></span>read-only</div>
+<div class="row "><span class="eye">▤</span><span class="nm">Board</span><span class="eye">·</span></div>
+<div class="row "><span class="eye">▤</span><span class="nm">Findings (3 unfiled)</span><span class="eye">·</span></div>
+<div class="row "><span class="eye">▤</span><span class="nm">Reports</span><span class="eye">·</span></div>
+<div class="row "><span class="eye">▤</span><span class="nm">Diary</span><span class="eye">·</span></div>
+</div><div class="dock" style="grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr"><div class="pn " style=""><div class="tabs"><div class="tab on"><span class="dot up"></span>wrk-gateway <small>front: gateway</small></div><div class="tools"><span>⤢</span><span>—</span><span>✕</span></div></div><pre><span class="m">◆ message from mgr</span>
+  <span class="d">t001: Map the gateway's public API surface | acceptance:
+  endpoint list + auth modes documented</span>
+
+<span class="d">● Grep("router\.(get|post|put|delete)", gateway/src)</span>
+  <span class="d">⎿ 41 matches in 9 files</span>
+<span class="d">● Read(gateway/src/routes/index.ts)</span>
+<span class="d">● Write(ops/findings/t001-gateway-api.md)</span>
+  <span class="d">⎿ 118 lines</span>
+<span class="d">● SendMessage(to="mgr", message="done t001 @ ops/findings/…")</span>
+
+<span class="w">●</span> Reported. Idle until the next dispatch.
+</pre></div><div class="pn foc" style=""><div class="tabs"><div class="tab on"><span class="dot up"></span>wrk-ingest <small>front: ingest</small></div><div class="tab"><span class="dot up"></span>logs <small>shell</small></div><div class="tools"><span>⤢</span><span>—</span><span>✕</span></div></div><pre><span class="m">◆ message from mgr</span>
+  <span class="d">t002: Trace an ingest request end to end</span>
+
+<span class="d">● Bash(rg -n "enqueue\(" ingest/ | head)</span>
+  <span class="d">⎿ ingest/src/accept.ts:88:  await queue.enqueue(batch)</span>
+<span class="d">● Read(ingest/src/accept.ts)</span>
+<span class="d">● Read(storage/src/writer.ts)</span>
+
+<span class="y">✻ Tracing the write path…</span> <span class="d">(2m 14s · esc to interrupt)</span>
+</pre></div><div class="pn " style=""><div class="tabs"><div class="tab on"><span class="dot mi"></span>wrk-scheduler <small>missing</small></div><div class="tools"><span>⤢</span><span>—</span><span>✕</span></div></div><div class="hold"><span class="dot mi" style="width:14px;height:14px"></span>
+<h3>wrk-scheduler is not running</h3>
+<div>Declared in <code style="color:var(--txt)">workloads/orchard.yaml</code>, but there is no tmux session for it.<br>
+Opening this panel did not start anything.</div>
+<div style="display:flex;gap:8px;margin-top:6px"><span class="btn p">Start role…</span><span class="btn">Hide panel</span></div>
+<div class="d" style="font-size:11.5px;color:var(--faint)">or from a shell: wrk up orchard wrk-scheduler</div></div></div><div class="pn " style=""><div class="tabs"><div class="tab on"><span class="dot ex"></span>wrk-storage <small>exited</small></div><div class="tools"><span>⤢</span><span>—</span><span>✕</span></div></div><div><pre><span class="d">● Read(storage/migrations/0007_partitions.sql)</span>
+<span class="d">● Bash(wrk task t004 status=done result=ops/findings/t004-storage-tables.md)</span>
+
+<span class="w">●</span> Reported to mgr. Idle.
+
+<span class="g">&gt; /exit</span>
+
+<span class="d">Pane is dead (status 0, Wed Nov 25 16:42:07 2026)</span>
+</pre><div class="hold" style="padding-top:0"><div><b style="color:var(--bad)">Exited</b> — the session is kept so you can read the last screen.</div>
+<span class="btn">Restart role…</span></div></div></div></div></div><div class="bot"><span class="ps ">Manager focus</span><span class="ps on">Worker grid</span><span class="ps ">All agents</span><span class="ps ">Knowledge</span><span class="ps ">＋ Save layout</span><span class="r1"><span>layout saved</span><span>input → focused panel only</span></span></div></div>
+<div class="menu" style="left:150px;top:268px"><div>Open</div><div>Focus</div><div>Hide panel</div><div>Maximize<span class="k">⤢</span></div><hr>
+<div class="h">Restart role…<span class="k">confirm</span></div><div class="danger">Stop role…<span class="k">confirm</span></div><hr>
+<div style="color:var(--faint)">Copy attach command</div></div><div class="mock">MOCKUP · NOT A REAL BUILD</div></body></html>

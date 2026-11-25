@@ -1,0 +1,81 @@
+<!doctype html><html><head><meta charset="utf-8"><title>mock1-manager-focus</title>
+<link rel="stylesheet" href="mock.css"></head><body><div class="app"><div class="top"><span class="logo">sol<b>Wrk</b></span>
+<span class="crumb">orchard-platform / <b>orchard</b></span><span class="sp"></span>
+<span class="pill"><span class="dot up"></span>tmux socket: solwrk</span>
+<span class="pill">6 of 7 roles up</span><span class="pill">127.0.0.1:6009 · signed in</span></div>
+<div class="main"><div class="side"><div class="sh">Workloads</div>
+<div class="row l0"><span class="car">▾</span><span class="nm">orchard</span></div>
+<div class="row  sel "><span class="dot up"></span><span class="nm">mgr</span><span class="act w">working</span><span class="eye">●</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">scribe</span><span class="act w">working</span><span class="eye">·</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">ask</span><span class="act i">idle</span><span class="eye">·</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">wrk-gateway</span><span class="act i">idle</span><span class="eye">●</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">wrk-ingest</span><span class="act w">working</span><span class="eye">●</span></div>
+<div class="row  off"><span class="dot mi"></span><span class="nm">wrk-scheduler</span><span class="eye">·</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">wrk-storage</span><span class="act w">working</span><span class="eye">·</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">logs (shell)</span><span class="eye">·</span></div>
+<div class="row l0" style="margin-top:6px"><span class="car">▸</span><span class="nm" style="color:var(--dim)">docs-km</span><span class="act i">stopped</span></div>
+<div class="sh">Other terminals</div>
+<div class="row  "><span class="dot up"></span><span class="nm">build-watch</span><span class="eye">·</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">scratch</span><span class="eye">·</span></div>
+<div class="sh">Project files <span class="sp" style="flex:1"></span>read-only</div>
+<div class="row "><span class="eye">▤</span><span class="nm">Board</span><span class="eye">·</span></div>
+<div class="row "><span class="eye">▤</span><span class="nm">Findings (3 unfiled)</span><span class="eye">·</span></div>
+<div class="row "><span class="eye">▤</span><span class="nm">Reports</span><span class="eye">·</span></div>
+<div class="row "><span class="eye">▤</span><span class="nm">Diary</span><span class="eye">·</span></div>
+</div><div class="dock" style="grid-template-columns:1.55fr 1fr;grid-template-rows:1fr 1fr"><div class="pn foc" style="grid-row:1/3"><div class="tabs"><div class="tab on"><span class="dot up"></span>mgr <small>manager console</small></div><div class="tools"><span class="badge pin">pinned</span><span>⤢</span><span>—</span><span>✕</span></div></div><div><pre><span class="d">● ListAgents</span>
+  <span class="d">⎿ scribe (idle) · ask (idle) · wrk-gateway (busy) · wrk-ingest (busy) · wrk-storage (idle)</span>
+
+<span class="d">● Bash(wrk status)</span>
+  <span class="d">⎿</span> <span class="y">claimed</span>  1  gateway    map-api        t001  Map the gateway's public API surface
+    <span class="y">claimed</span>  2  ingest     trace-flow     t002  Trace an ingest request end to end
+    <span class="r">blocked</span>  3  scheduler  doc-subsystem  t003  Document the scheduler's retry/backoff policy
+    <span class="b">open</span>     4  storage    map-schema     t004  Map the storage layer's table layout
+
+<span class="w">●</span> Where we stand: two fronts are working, one task is blocked on t002, and
+  wrk-storage is idle with t004 ready. wrk-scheduler is not up, so t003 could not
+  be dispatched even once t002 lands.
+
+  Next three, in order:
+  <span class="w">1.</span> Dispatch t004 to wrk-storage now (no dependencies, worker idle).
+  <span class="w">2.</span> When t002 comes back, unblock t003 and ask you to start wrk-scheduler.
+  <span class="w">3.</span> Hand t001's finding to scribe as soon as wrk-gateway reports done.
+
+<span class="g">&gt; go with 1. and hold t003 until I say</span>
+
+<span class="d">● Bash(wrk task t004 status=claimed owner=wrk-storage why="idle front, no deps")</span>
+<span class="d">● SendMessage(to="wrk-storage", message="t004: Map the storage layer's table layout
+  | acceptance: tables + indexes listed with source file refs")</span>
+  <span class="d">⎿ delivered</span>
+
+<span class="w">●</span> t004 is with wrk-storage. t003 stays blocked until you release it. Waiting
+  for worker replies; nothing is polling.
+
+<span class="m">◆ message from wrk-gateway</span>
+  <span class="d">done t001 @ ops/findings/t001-gateway-api.md</span>
+
+<span class="d">● Bash(wrk task t001 status=done result=ops/findings/t001-gateway-api.md)</span>
+<span class="d">● SendMessage(to="scribe", message="finding t001 @ ops/findings/t001-gateway-api.md — file it")</span>
+</pre><div class="prompt">&gt; <span class="cur"></span></div>
+<pre class="d" style="padding-top:2px">  ⏵⏵ accept edits on · mgr</pre></div></div><div class="pn " style=""><div class="tabs"><div class="tab on"><span class="dot up"></span>wrk-gateway <small>front: gateway</small></div><div class="tools"><span>⤢</span><span>—</span><span>✕</span></div></div><pre><span class="m">◆ message from mgr</span>
+  <span class="d">t001: Map the gateway's public API surface | acceptance:
+  endpoint list + auth modes documented</span>
+
+<span class="d">● Grep("router\.(get|post|put|delete)", gateway/src)</span>
+  <span class="d">⎿ 41 matches in 9 files</span>
+<span class="d">● Read(gateway/src/routes/index.ts)</span>
+<span class="d">● Write(ops/findings/t001-gateway-api.md)</span>
+  <span class="d">⎿ 118 lines</span>
+<span class="d">● SendMessage(to="mgr", message="done t001 @ ops/findings/…")</span>
+
+<span class="w">●</span> Reported. Idle until the next dispatch.
+</pre></div><div class="pn " style=""><div class="tabs"><div class="tab on"><span class="dot up"></span>wrk-ingest <small>front: ingest</small></div><div class="tab"><span class="dot up"></span>wrk-storage</div><div class="tools"><span>⤢</span><span>—</span><span>✕</span></div></div><pre><span class="m">◆ message from mgr</span>
+  <span class="d">t002: Trace an ingest request end to end</span>
+
+<span class="d">● Bash(rg -n "enqueue\(" ingest/ | head)</span>
+  <span class="d">⎿ ingest/src/accept.ts:88:  await queue.enqueue(batch)</span>
+<span class="d">● Read(ingest/src/accept.ts)</span>
+<span class="d">● Read(storage/src/writer.ts)</span>
+
+<span class="y">✻ Tracing the write path…</span> <span class="d">(2m 14s · esc to interrupt)</span>
+</pre></div></div></div><div class="bot"><span class="ps on">Manager focus</span><span class="ps ">Worker grid</span><span class="ps ">All agents</span><span class="ps ">Knowledge</span><span class="ps ">＋ Save layout</span><span class="r1"><span>layout saved</span><span>input → focused panel only</span></span></div></div>
+<div class="mock">MOCKUP · NOT A REAL BUILD</div></body></html>

@@ -1,0 +1,51 @@
+# --- dependencies ---
+node_modules/
+
+# --- build output (rebuilt by install.sh / run.sh) ---
+dist/
+frontend/dist/
+*.tsbuildinfo
+.vite/
+.cache/
+
+# --- tests / coverage ---
+coverage/
+.vitest/
+*.lcov
+
+# --- runtime state ---
+# a workload's var/ is scratch space; keep the folder, not its contents
+workloads/*/var/*
+!workloads/*/var/.gitkeep
+*.pid
+*.sock
+
+# --- logs ---
+*.log
+logs/
+npm-debug.log*
+
+# --- lock files: only npm's is tracked ---
+*.lock
+!package-lock.json
+
+# --- secrets / local env ---
+.env
+.env.*
+!.env.example
+
+# --- python (mockups/src/gen.py) ---
+__pycache__/
+*.py[cod]
+.venv/
+
+# --- editors / OS ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# --- Claude Code local settings ---
+.claude/settings.local.json

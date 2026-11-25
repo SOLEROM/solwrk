@@ -1,0 +1,44 @@
+# The demo team: the reference workload (reference/demoRef1-ops) expressed as one file.
+# The "Orchard platform" is imaginary; its fronts are gateway, ingest, scheduler, storage.
+name: orchard
+root: .                            # cwd of every role, relative to this file
+name_prefix: ""                    # set it (for example "or-") if another workload also has a `mgr`
+defaults:
+  kind: claude
+  permission_mode: acceptEdits     # one class for the whole team, or SendMessage stops waking peers
+  tools: [Bash, Read, Write, Edit, Grep, Glob]
+board:
+  file: ops/board/queue.jsonl
+  fields: [id, title, objective, target, status, owner, priority, depends_on, acceptance, why, result, ts]
+  status_enum: [open, claimed, blocked, done, dropped]
+  front_field: target
+  columns: [status, priority, target, objective, id, title]
+state:                             # read-only roots the cockpit may show
+  findings: ops/findings
+  reports: ops/reports
+  diary: diary
+roles:
+  - id: mgr
+    prompt: builtin:mgr
+    boot: builtin:mgr
+    pin: true
+  - id: scribe
+    prompt: builtin:scribe
+    boot: builtin:scribe
+  - id: ask
+    prompt: builtin:ask
+    boot: builtin:ask
+    tools: [Bash, Read, Grep, Glob]            # read-only: no Write, no Edit
+  - id: wrk
+    prompt: builtin:worker
+    boot: builtin:worker
+    fronts: [gateway, ingest, scheduler, storage]   # expands to wrk-gateway, wrk-ingest, …
+    default_up: [gateway, ingest]
+  - id: logs
+    kind: shell
+    command: "touch var/app.log && tail -F var/app.log"   # omit `command` for a plain login shell
+presets:
+  - { name: "Manager focus", layout: mgr-wide }
+  - { name: "Worker grid", layout: grid }
+  - { name: "All", layout: all }
+  - { name: "Knowledge", layout: knowledge }

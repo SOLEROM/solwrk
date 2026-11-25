@@ -1,0 +1,375 @@
+// workload.yaml: load, validate (errors name the file and line), and expand fronts into roles.
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { LineCounter, parseDocument, isMap, isSeq, type Document } from 'yaml';
+import { isId } from './ids.js';
+import { roleLibraryDir } from './paths.js';
+import { render, type TemplateVars } from './template.js';
+
+export type RoleKind = 'claude' | 'shell';
+export const PRESET_LAYOUTS = ['mgr-wide', 'grid', 'all', 'knowledge'] as const;
+export type PresetLayout = (typeof PRESET_LAYOUTS)[number];
+
+export interface RoleSpec {
+  /** Role id as shown and addressed: `mgr`, `wrk-ingest`, `logs`. */
+  id: string;
+  /** The id written in the spec (`wrk` for `wrk-ingest`). */
+  base: string;
+  front: string | null;
+  kind: RoleKind;
+  /** The agent's `--name`: name_prefix + id. Equal to id for shell roles. */
+  name: string;
+  prompt: string | null;
+  boot: string | null;
+  tools: string[];
+  permissionMode: string;
+  model: string | null;
+  command: string | null;
+  pin: boolean;
+  defaultUp: boolean;
+}
+
+export interface BoardSpec {
+  file: string;
+  rel: string;
+  fields: string[];
+  statusEnum: string[];
+  frontField: string;
+  columns: string[];
+}
+
+export interface Workload {
+  name: string;
+  file: string;
+  root: string;
+  namePrefix: string;
+  board: BoardSpec | null;
+  state: Record<string, { rel: string; abs: string }>;
+  roles: RoleSpec[];
+  fronts: string[];
+  presets: { name: string; layout: PresetLayout }[];
+}
+
+export class SpecError extends Error {}
+
+const TOP_KEYS = ['name', 'root', 'name_prefix', 'defaults', 'board', 'state', 'roles', 'presets'];
+const DEFAULT_KEYS = ['kind', 'permission_mode', 'tools', 'model'];
+const BOARD_KEYS = ['file', 'fields', 'status_enum', 'front_field', 'columns'];
+const ROLE_KEYS = [
+  'id', 'kind', 'prompt', 'boot', 'tools', 'permission_mode', 'model', 'command', 'pin',
+  'fronts', 'default_up',
+];
+const PRESET_KEYS = ['name', 'layout'];
+
+const DEFAULT_FIELDS = [
+  'id', 'title', 'objective', 'target', 'status', 'owner', 'priority', 'depends_on',
+  'acceptance', 'why', 'result', 'ts',
+];
+const DEFAULT_STATUS = ['open', 'claimed', 'blocked', 'done', 'dropped'];
+const DEFAULT_COLUMNS = ['status', 'priority', 'target', 'objective', 'id', 'title'];
+const DEFAULT_TOOLS = ['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob'];
+const TOOL = /^[A-Za-z][A-Za-z0-9_]*(\([^)]*\))?$/;
+const MODE = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
+type Path = (string | number)[];
+
+class Checker {
+  constructor(
+    private readonly file: string,
+    private readonly doc: Document,
+    private readonly lines: LineCounter,
+  ) {}
+
+  fail(path: Path, message: string): never {
+    const node = this.doc.getIn(path, true) as { range?: [number, number, number] } | undefined;
+    let where = this.file;
+    for (let p = path; !node?.range && p.length > 0; p = p.slice(0, -1)) {
+      const parent = this.doc.getIn(p.slice(0, -1), true) as typeof node;
+      if (parent?.range) {
+        where += `:${this.lines.linePos(parent.range[0]).line}`;
+        break;
+      }
+    }
+    if (node?.range) where += `:${this.lines.linePos(node.range[0]).line}`;
+    const label = path.map((p) => (typeof p === 'number' ? `[${p}]` : `.${p}`)).join('').replace(/^\./, '');
+    throw new SpecError(`${where}: ${label ? label + ' ' : ''}${message}`);
+  }
+
+  keys(path: Path, value: unknown, allowed: string[]): Record<string, unknown> {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      this.fail(path, 'must be a mapping');
+    }
+    for (const key of Object.keys(value as object)) {
+      if (!allowed.includes(key)) {
+        this.fail([...path, key], `is not a known key (allowed: ${allowed.join(', ')})`);
+      }
+    }
+    return value as Record<string, unknown>;
+  }
+
+  str(path: Path, value: unknown, fallback?: string): string {
+    if (value === undefined && fallback !== undefined) return fallback;
+    if (typeof value !== 'string' || value === '') this.fail(path, 'must be a non-empty string');
+    return value;
+  }
+
+  id(path: Path, value: unknown): string {
+    if (!isId(value)) this.fail(path, 'must be an id: letters, digits, "-" and "_", at most 40 characters');
+    return value;
+  }
+
+  bool(path: Path, value: unknown, fallback: boolean): boolean {
+    if (value === undefined) return fallback;
+    if (typeof value !== 'boolean') this.fail(path, 'must be true or false');
+    return value;
+  }
+
+  list(path: Path, value: unknown, fallback: string[], pattern?: RegExp, what = 'string'): string[] {
+    if (value === undefined) return fallback;
+    if (!Array.isArray(value)) this.fail(path, 'must be a list');
+    return value.map((item, i) => {
+      if (typeof item !== 'string' || item === '' || (pattern && !pattern.test(item))) {
+        this.fail([...path, i], `must be a ${what}`);
+      }
+      return item;
+    });
+  }
+
+  oneOf<T extends string>(path: Path, value: unknown, allowed: readonly T[], fallback?: T): T {
+    if (value === undefined && fallback !== undefined) return fallback;
+    if (typeof value !== 'string' || !allowed.includes(value as T)) {
+      this.fail(path, `must be one of: ${allowed.join(', ')}`);
+    }
+    return value as T;
+  }
+}
+
+/** A path inside the workload root. Absolute paths and `..` escapes are refused. */
+function inside(root: string, rel: string): string | null {
+  if (isAbsolute(rel)) return null;
+  const abs = resolve(root, rel);
+  return abs === root || abs.startsWith(root + '/') ? abs : null;
+}
+
+export function loadWorkload(file: string): Workload {
+  const abs = resolve(file);
+  let text: string;
+  try {
+    text = readFileSync(abs, 'utf8');
+  } catch (err) {
+    throw new SpecError(`${abs}: cannot read (${(err as NodeJS.ErrnoException).code ?? err})`);
+  }
+  return parseWorkload(text, abs);
+}
+
+export function parseWorkload(text: string, file: string): Workload {
+  const lines = new LineCounter();
+  const doc = parseDocument(text, { lineCounter: lines, prettyErrors: true });
+  if (doc.errors.length > 0) {
+    const e = doc.errors[0];
+    throw new SpecError(`${file}:${e.linePos?.[0].line ?? 1}: ${e.message.split('\n')[0]}`);
+  }
+  const c = new Checker(file, doc, lines);
+  if (!isMap(doc.contents)) throw new SpecError(`${file}:1: the workload file must be a mapping`);
+  const top = c.keys([], doc.toJS(), TOP_KEYS);
+
+  const name = c.id(['name'], top.name);
+  const root = resolve(dirname(file), c.str(['root'], top.root, '.'));
+  // tmux reads an argument that ends in ";" as a command separator
+  if (/;\s*$/.test(file) || /;\s*$/.test(root)) c.fail(['root'], 'the workload file path and root must not end in ";"');
+  const namePrefix = top.name_prefix === undefined || top.name_prefix === '' ? '' : String(top.name_prefix);
+  if (namePrefix !== '' && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$/.test(namePrefix)) {
+    c.fail(['name_prefix'], 'must be up to 16 letters, digits, "-" or "_"');
+  }
+
+  const d = top.defaults === undefined ? {} : c.keys(['defaults'], top.defaults, DEFAULT_KEYS);
+  const defKind = c.oneOf<RoleKind>(['defaults', 'kind'], d.kind, ['claude', 'shell'], 'claude');
+  const defMode = c.str(['defaults', 'permission_mode'], d.permission_mode, 'acceptEdits');
+  if (!MODE.test(defMode)) c.fail(['defaults', 'permission_mode'], 'is not a permission mode name');
+  const defTools = c.list(['defaults', 'tools'], d.tools, DEFAULT_TOOLS, TOOL, 'tool name');
+  const defModel = d.model === undefined || d.model === null ? null : c.str(['defaults', 'model'], d.model);
+
+  let board: BoardSpec | null = null;
+  if (top.board !== undefined && top.board !== null) {
+    const b = c.keys(['board'], top.board, BOARD_KEYS);
+    const rel = c.str(['board', 'file'], b.file);
+    const boardAbs = inside(root, rel) ?? c.fail(['board', 'file'], 'must be a relative path inside root');
+    const fields = c.list(['board', 'fields'], b.fields, DEFAULT_FIELDS);
+    const statusEnum = c.list(['board', 'status_enum'], b.status_enum, DEFAULT_STATUS);
+    for (const need of ['open', 'done']) {
+      if (!statusEnum.includes(need)) c.fail(['board', 'status_enum'], `must include "${need}" (used by \`wrk next\`)`);
+    }
+    board = {
+      file: boardAbs,
+      rel,
+      fields,
+      statusEnum,
+      frontField: c.str(['board', 'front_field'], b.front_field, 'target'),
+      columns: c.list(['board', 'columns'], b.columns, DEFAULT_COLUMNS),
+    };
+  }
+
+  const state: Workload['state'] = {};
+  if (top.state !== undefined && top.state !== null) {
+    if (typeof top.state !== 'object' || Array.isArray(top.state)) c.fail(['state'], 'must be a mapping');
+    for (const [key, value] of Object.entries(top.state as object)) {
+      if (!/^[a-z][a-z0-9_]{0,23}$/.test(key)) c.fail(['state', key], 'key must be a short lowercase word');
+      const rel = c.str(['state', key], value);
+      const stateAbs = inside(root, rel) ?? c.fail(['state', key], 'must be a relative path inside root');
+      state[key] = { rel, abs: stateAbs };
+    }
+  }
+
+  if (!Array.isArray(top.roles) || top.roles.length === 0 || !isSeq(doc.get('roles', true))) {
+    c.fail(['roles'], 'must be a non-empty list');
+  }
+  const roles: RoleSpec[] = [];
+  const fronts: string[] = [];
+  (top.roles as unknown[]).forEach((raw, i) => {
+    const p: Path = ['roles', i];
+    const r = c.keys(p, raw, ROLE_KEYS);
+    const base = c.id([...p, 'id'], r.id);
+    const kind = c.oneOf<RoleKind>([...p, 'kind'], r.kind, ['claude', 'shell'], defKind);
+    const pin = c.bool([...p, 'pin'], r.pin, false);
+    const tools = c.list([...p, 'tools'], r.tools, defTools, TOOL, 'tool name');
+    const mode = c.str([...p, 'permission_mode'], r.permission_mode, defMode);
+    if (!MODE.test(mode)) c.fail([...p, 'permission_mode'], 'is not a permission mode name');
+    const model = r.model === undefined ? defModel : r.model === null ? null : c.str([...p, 'model'], r.model);
+    const command = r.command === undefined ? null : c.str([...p, 'command'], r.command);
+    const prompt = r.prompt === undefined ? null : c.str([...p, 'prompt'], r.prompt);
+    const boot = r.boot === undefined ? null : c.str([...p, 'boot'], r.boot);
+    if (kind === 'shell') {
+      for (const key of ['prompt', 'boot', 'tools', 'permission_mode', 'model']) {
+        if (r[key] !== undefined) c.fail([...p, key], 'does not apply to a shell role');
+      }
+    } else {
+      if (command !== null) c.fail([...p, 'command'], 'applies to shell roles only (kind: shell)');
+      if (prompt === null) c.fail(p, 'needs a prompt (for example `prompt: builtin:worker`)');
+    }
+    const roleFronts = c.list([...p, 'fronts'], r.fronts, [], /^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/, 'front id');
+    const common = { base, kind, prompt, boot, tools, permissionMode: mode, model, command, pin };
+    if (roleFronts.length === 0) {
+      if (r.fronts !== undefined) c.fail([...p, 'fronts'], 'must not be empty');
+      const defaultUp = c.bool([...p, 'default_up'], r.default_up, true);
+      roles.push({ ...common, id: base, front: null, name: kind === 'claude' ? namePrefix + base : base, defaultUp });
+      return;
+    }
+    const up = c.list([...p, 'default_up'], r.default_up, roleFronts);
+    up.forEach((f, j) => {
+      if (!roleFronts.includes(f)) c.fail([...p, 'default_up', j], 'is not one of this role\'s fronts');
+    });
+    for (const front of roleFronts) {
+      const id = `${base}-${front}`;
+      if (!isId(id)) c.fail([...p, 'fronts'], `makes a role id that is too long: ${id}`);
+      if (!fronts.includes(front)) fronts.push(front);
+      roles.push({
+        ...common, id, front, name: kind === 'claude' ? namePrefix + id : id, defaultUp: up.includes(front),
+      });
+    }
+  });
+  const seen = new Set<string>();
+  for (const role of roles) {
+    if (seen.has(role.id)) c.fail(['roles'], `defines the role id "${role.id}" twice`);
+    seen.add(role.id);
+  }
+  const modes = new Set(roles.filter((r) => r.kind === 'claude').map((r) => r.permissionMode));
+  if (modes.size > 1) {
+    c.fail(['roles'], `mixes permission modes (${[...modes].join(', ')}); peers only wake each other inside one class`);
+  }
+
+  const presets: Workload['presets'] = [];
+  if (top.presets !== undefined) {
+    if (!Array.isArray(top.presets)) c.fail(['presets'], 'must be a list');
+    (top.presets as unknown[]).forEach((raw, i) => {
+      const pr = c.keys(['presets', i], raw, PRESET_KEYS);
+      presets.push({
+        name: c.str(['presets', i, 'name'], pr.name),
+        layout: c.oneOf(['presets', i, 'layout'], pr.layout, PRESET_LAYOUTS),
+      });
+    });
+  }
+
+  const workload: Workload = { name, file, root, namePrefix, board, state, roles, fronts, presets };
+  // Resolve every prompt and boot reference now, so a bad reference fails at load, not in a pane.
+  for (const role of roles) {
+    if (role.kind !== 'claude') continue;
+    const i = (top.roles as { id: string }[]).findIndex((r) => r.id === role.base);
+    try {
+      renderRole(workload, role);
+    } catch (err) {
+      c.fail(['roles', i], (err as Error).message);
+    }
+  }
+  return workload;
+}
+
+export function templateVars(workload: Workload, role: RoleSpec): TemplateVars {
+  const nameOf = (id: string): string => workload.roles.find((r) => r.id === id)?.name ?? workload.namePrefix + id;
+  const agents = workload.roles.filter((r) => r.kind === 'claude');
+  const vars: TemplateVars = {
+    workload: workload.name,
+    role: role.id,
+    name: role.name,
+    front: role.front ?? '',
+    fronts: workload.fronts.join(', '),
+    mgr: nameOf('mgr'),
+    scribe: nameOf('scribe'),
+    ask: nameOf('ask'),
+    workers: agents.filter((r) => r.front !== null).map((r) => r.name).join(', '),
+    team: agents.map((r) => r.name).join(', '),
+    board_file: workload.board?.rel ?? '(this workload has no board)',
+    front_field: workload.board?.frontField ?? 'target',
+    board_fields: workload.board?.fields.join(' ') ?? '',
+    status_enum: workload.board?.statusEnum.join(' · ') ?? '',
+  };
+  for (const [key, value] of Object.entries(workload.state)) vars[key] = value.rel;
+  return vars;
+}
+
+function readRef(workload: Workload, ref: string, sub: string, ext: string, inlineOk: boolean): string {
+  if (ref.startsWith('builtin:')) {
+    const id = ref.slice('builtin:'.length);
+    const file = join(roleLibraryDir(), sub, `${id}${ext}`);
+    if (!isId(id) || !existsSync(file)) throw new Error(`"${ref}" is not in the role library`);
+    return readFileSync(file, 'utf8');
+  }
+  const looksLikePath = !/\s/.test(ref);
+  if (looksLikePath) {
+    const file = resolve(dirname(workload.file), ref);
+    if (existsSync(file)) return readFileSync(file, 'utf8');
+    if (!inlineOk) throw new Error(`prompt file not found: ${ref}`);
+  } else if (!inlineOk) {
+    throw new Error('prompt must be `builtin:<name>` or a file path');
+  }
+  return ref;
+}
+
+/** The rendered system prompt and boot turn of a Claude role. */
+export function renderRole(workload: Workload, role: RoleSpec): { prompt: string; boot: string | null } {
+  const vars = templateVars(workload, role);
+  const prompt = render(readRef(workload, role.prompt ?? '', '', '.md', false), vars, `role ${role.id} prompt`);
+  const boot =
+    role.boot === null ? null : render(readRef(workload, role.boot, 'boot', '.txt', true), vars, `role ${role.id} boot`);
+  return { prompt: prompt.trim(), boot: boot === null ? null : boot.trim() };
+}
+
+/** The argv a pane runs for a role. No shell is involved for Claude roles. */
+export function launchArgv(workload: Workload, role: RoleSpec, env: NodeJS.ProcessEnv = process.env): string[] {
+  if (role.kind === 'shell') {
+    // A login shell rebuilds PATH from the profile, so `wrk` is put back in front afterwards.
+    const shell = env.SHELL || '/bin/sh';
+    const path = 'PATH="${WRK_BIN:+$WRK_BIN:}$PATH"; export PATH; ';
+    return [shell, '-lc', path + (role.command ?? 'exec "$SHELL" -i')];
+  }
+  const { prompt, boot } = renderRole(workload, role);
+  const argv = [
+    env.SOLWRK_CLAUDE || 'claude',
+    '--name', role.name,
+    '--permission-mode', role.permissionMode,
+    '--allowedTools', ...role.tools,
+    '--append-system-prompt', prompt,
+  ];
+  if (role.model) argv.push('--model', role.model);
+  if (boot) argv.push(boot);
+  return argv;
+}

@@ -1,0 +1,1 @@
+BOOT: You are `{{ask}}`, read-only. Give me a 3-line status of where the work stands right now (cite the pages), then wait idle for questions.

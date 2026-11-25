@@ -1,0 +1,44 @@
+<!doctype html><html><head><meta charset="utf-8"><title>mock3-knowledge</title>
+<link rel="stylesheet" href="mock.css"></head><body><div class="app"><div class="top"><span class="logo">sol<b>Wrk</b></span>
+<span class="crumb">orchard-platform / <b>orchard</b></span><span class="sp"></span>
+<span class="pill"><span class="dot up"></span>tmux socket: solwrk</span>
+<span class="pill">6 of 7 roles up</span><span class="pill">127.0.0.1:6009 · signed in</span></div>
+<div class="main"><div class="side"><div class="sh">Workloads</div>
+<div class="row l0"><span class="car">▾</span><span class="nm">orchard</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">mgr</span><span class="act a">needs you</span><span class="eye">●</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">scribe</span><span class="act w">working</span><span class="eye">·</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">ask</span><span class="act i">idle</span><span class="eye">·</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">wrk-gateway</span><span class="act i">idle</span><span class="eye">·</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">wrk-ingest</span><span class="act w">working</span><span class="eye">·</span></div>
+<div class="row  off"><span class="dot mi"></span><span class="nm">wrk-scheduler</span><span class="eye">·</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">wrk-storage</span><span class="act i">idle</span><span class="eye">·</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">logs (shell)</span><span class="eye">·</span></div>
+<div class="row l0" style="margin-top:6px"><span class="car">▸</span><span class="nm" style="color:var(--dim)">docs-km</span><span class="act i">stopped</span></div>
+<div class="sh">Other terminals</div>
+<div class="row  "><span class="dot up"></span><span class="nm">build-watch</span><span class="eye">·</span></div>
+<div class="row  "><span class="dot up"></span><span class="nm">scratch</span><span class="eye">·</span></div>
+<div class="sh">Project files <span class="sp" style="flex:1"></span>read-only</div>
+<div class="row sel"><span class="eye">▤</span><span class="nm">Board</span><span class="eye">●</span></div>
+<div class="row "><span class="eye">▤</span><span class="nm">Findings (3 unfiled)</span><span class="eye">●</span></div>
+<div class="row "><span class="eye">▤</span><span class="nm">Reports</span><span class="eye">·</span></div>
+<div class="row "><span class="eye">▤</span><span class="nm">Diary</span><span class="eye">·</span></div>
+</div><div class="dock" style="grid-template-columns:0.8fr 1.5fr;grid-template-rows:0.9fr 1fr"><div class="pn foc" style="grid-row:1/3"><div class="tabs"><div class="tab on"><span class="dot up"></span>mgr <small>manager console</small></div><div class="tools"><span class="badge pin">pinned</span><span>⤢</span><span>—</span><span>✕</span></div></div><div><pre><span class="m">◆ message from wrk-storage</span>
+  <span class="d">done t004 @ ops/findings/t004-storage-tables.md</span>
+
+<span class="d">● Bash(wrk task t004 status=done result=ops/findings/…)</span>
+<span class="d">● SendMessage(to="scribe", message="finding t004 @ … — file it")</span>
+
+<span class="w">●</span> t004 is done and with scribe. Three findings
+  are waiting to be filed. t003 is still held on
+  your instruction, and wrk-scheduler is not up.
+
+  Want me to open t005 on wrk-gateway next?
+</pre><div class="prompt">&gt; yes, and release t003 once t002 is done<span class="cur"></span></div>
+<pre class="d" style="padding-top:2px">  ⏵⏵ accept edits on · mgr</pre></div></div><div class="pn " style=""><div class="tabs"><div class="tab on"><span class="dot "></span>Board <small>task ledger</small></div><div class="tools"><span class="badge">read-only</span><span>⤢</span><span>—</span><span>✕</span></div></div><div class="info"><table><tr><th>Status</th><th>Pri</th><th>Target</th><th>Objective</th><th>Id</th><th>Title</th><th>Owner</th><th>Why</th></tr><tr><td><span class="st done">done</span></td><td>1</td><td>gateway</td><td>map-api</td><td style="font-family:DejaVu Sans Mono;font-size:12px">t001</td><td class="t">Map the gateway's public API surface</td><td>wrk-gateway</td><td class="t" style="color:var(--dim)">entry point; map it before anything downstream</td></tr><tr><td><span class="st claimed">claimed</span></td><td>2</td><td>ingest</td><td>trace-flow</td><td style="font-family:DejaVu Sans Mono;font-size:12px">t002</td><td class="t">Trace an ingest request end to end</td><td>wrk-ingest</td><td class="t" style="color:var(--dim)">need the happy path before edge cases</td></tr><tr><td><span class="st blocked">blocked</span></td><td>3</td><td>scheduler</td><td>doc-subsystem</td><td style="font-family:DejaVu Sans Mono;font-size:12px">t003</td><td class="t">Document the scheduler's retry/backoff policy</td><td>—</td><td class="t" style="color:var(--dim)">held by operator; depends on t002</td></tr><tr><td><span class="st done">done</span></td><td>4</td><td>storage</td><td>map-schema</td><td style="font-family:DejaVu Sans Mono;font-size:12px">t004</td><td class="t">Map the storage layer's table layout</td><td>wrk-storage</td><td class="t" style="color:var(--dim)">idle front, no deps</td></tr><tr><td><span class="st open">open</span></td><td>5</td><td>gateway</td><td>map-api</td><td style="font-family:DejaVu Sans Mono;font-size:12px">t005</td><td class="t">List auth modes per endpoint group</td><td>—</td><td class="t" style="color:var(--dim)">follow-up from t001</td></tr><tr><td><span class="st dropped">dropped</span></td><td>6</td><td>ingest</td><td>trace-flow</td><td style="font-family:DejaVu Sans Mono;font-size:12px">t006</td><td class="t">Benchmark the accept path</td><td>—</td><td class="t" style="color:var(--dim)">out of scope for this pass</td></tr></table><div style="padding:8px 10px;color:var(--faint);font-size:11.5px">ops/board/queue.jsonl · 23 rows folded to 6 tasks · 1 malformed row skipped (line 17) · updated 16:44:02</div></div></div><div class="pn " style=""><div class="tabs"><div class="tab on"><span class="dot "></span>Findings <small>t001-gateway-api.md</small></div><div class="tab">Reports</div><div class="tab">Diary</div><div class="tools"><span class="badge">read-only</span><span>⤢</span><span>—</span><span>✕</span></div></div><div class="info"><div class="md"><h2>t001 — Gateway public API surface</h2>
+<div style="color:var(--dim)">ops/findings/t001-gateway-api.md · written by wrk-gateway · not yet filed by scribe</div>
+<h4>What I did</h4>Listed every route registration under <code>gateway/src/routes/</code> and read the auth middleware each one mounts.
+<h4>Command</h4><div class="blk">rg -n "router\.(get|post|put|delete)" gateway/src | wc -l
+41</div>
+<h4>Result</h4>41 endpoints in 6 groups. Two auth modes: API key (<code>/v1/*</code>) and signed service token (<code>/internal/*</code>). <b>Proven:</b> the route list. <b>Inferred:</b> <code>/internal/health</code> skips auth (no middleware mounted; not exercised).
+<h4>Links</h4><span class="lnk">gateway/src/routes/index.ts</span> <span style="color:var(--faint)">— links are shown as text; nothing here is clickable or executed</span></div></div></div></div></div><div class="bot"><span class="ps ">Manager focus</span><span class="ps ">Worker grid</span><span class="ps ">All agents</span><span class="ps on">Knowledge</span><span class="ps ">＋ Save layout</span><span class="r1"><span>layout saved</span><span>input → focused panel only</span></span></div></div>
+<div class="mock">MOCKUP · NOT A REAL BUILD</div></body></html>

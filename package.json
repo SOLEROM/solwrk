@@ -1,0 +1,47 @@
+{
+  "name": "solwrk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "solWrk: a runner (wrk) for standing teams of agents and shells in tmux, and a dockable cockpit to watch them",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "wrk": "bin/wrk"
+  },
+  "scripts": {
+    "build": "npm run build:node && npm run build:web",
+    "build:node": "tsc -p tsconfig.json",
+    "build:web": "vite build --config frontend/vite.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p frontend/tsconfig.json --noEmit",
+    "test": "npm run -s build:node && vitest run",
+    "serve": "node dist/backend/src/server.js"
+  },
+  "dependencies": {
+    "@fastify/static": "10.1.12",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "chokidar": "6.0.0",
+    "dockview": "8.9.1",
+    "dompurify": "3.5.0",
+    "fastify": "5.12.8",
+    "marked": "18.3.0",
+    "node-pty": "1.1.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "ws": "8.23.0",
+    "yaml": "2.9.1",
+    "zustand": "5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.10",
+    "@types/react": "19.3.2",
+    "@types/react-dom": "19.3.0",
+    "@types/ws": "8.18.2",
+    "@vitejs/plugin-react": "6.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.2"
+  }
+}

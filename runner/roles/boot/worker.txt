@@ -1,0 +1,1 @@
+BOOT: You are `{{name}}`, idle and ready. Do NOT start any work yet and do NOT poll. In one line tell me you are up and on which front, then wait: `{{mgr}}` will SendMessage you a dispatch, which wakes you to do exactly that task.

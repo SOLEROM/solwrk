@@ -1,0 +1,5 @@
+{"id":"t001","title":"Map the gateway's public routes","objective":"map-api","target":"gateway","status":"open","priority":1,"depends_on":[],"acceptance":"a table of every route with its handler","ts":"2026-11-25T09:00:00.000Z"}
+{"id":"t002","title":"Trace one record through ingest","objective":"data-path","target":"ingest","status":"open","priority":1,"depends_on":[],"acceptance":"each hop named, with the file that proves it","ts":"2026-11-25T09:00:01.000Z"}
+{"id":"t003","title":"List the scheduler's job types","objective":"map-jobs","target":"scheduler","status":"open","priority":2,"depends_on":[],"acceptance":"job type, trigger and owner for each","ts":"2026-11-25T09:00:02.000Z"}
+{"id":"t004","title":"Describe the storage layout","objective":"data-path","target":"storage","status":"open","priority":2,"depends_on":["t002"],"acceptance":"buckets, key scheme, retention","ts":"2026-11-25T09:00:03.000Z"}
+{"id":"t005","title":"Check route auth against the route table","objective":"map-api","target":"gateway","status":"open","priority":3,"depends_on":["t001"],"acceptance":"every route marked public or authenticated","ts":"2026-11-25T09:00:04.000Z"}
