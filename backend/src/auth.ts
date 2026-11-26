@@ -49,7 +49,7 @@ export type TokenCheck = 'ok' | 'missing' | 'bad' | 'rate-limited';
 export class Auth {
   private failures: number[] = [];
 
-  private readonly lanNames: Set<string>;
+  private lanNames: Set<string>;
 
   /**
    * `lan` is null for a loopback-only server. For a server bound to the network it lists
@@ -57,8 +57,14 @@ export class Auth {
    */
   constructor(private readonly token: string, private readonly extraOrigins: string[] = [], lan: string[] | null = null) {
     this.lan = lan !== null;
+    this.lanNames = new Set();
+    this.setAllowedHosts(lan ?? []);
+  }
+
+  /** Replace the extra host names. They count only on a server bound to the network. */
+  setAllowedHosts(extra: string[]): void {
     const own = hostname().toLowerCase();
-    this.lanNames = new Set([own, `${own}.local`, ...(lan ?? []).map((h) => h.toLowerCase())]);
+    this.lanNames = new Set([own, `${own}.local`, ...extra.map((h) => h.toLowerCase())]);
   }
   private readonly lan: boolean;
 

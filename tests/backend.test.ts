@@ -1,4 +1,4 @@
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -67,7 +67,7 @@ const roleOf = async (id: string): Promise<any> =>
 beforeAll(async () => {
   killServer(socket);
   const { createCockpit } = await import('../backend/src/server.js');
-  cockpit = await createCockpit({ port: 0, token: TOKEN, workloads: [file], pollMs: 300, staticDir: join(dir, 'no-frontend') });
+  cockpit = await createCockpit({ port: 0, token: TOKEN, workloads: [file], pollMs: 300, staticDir: join(dir, 'no-frontend'), helpDir: join(dir, 'help') });
   port = cockpit.port;
 });
 afterAll(async () => {
@@ -168,6 +168,36 @@ describe('registry and lifecycle gateway', () => {
     expect(snap.others).toMatchObject([{ session: 'scratch', terminalId: `other:${socket}/scratch`, runtime: 'up' }]);
   });
 
+  it('removes an other terminal, and never a role, through the remove call', async () => {
+    wrk(['up', file, 'ask']);
+    tmuxRaw(socket, ['new-session', '-d', '-s', 'spare', 'sleep', '600']);
+    await until(async () => (await roleOf('ask')).runtime === 'up');
+    const others = async (): Promise<string[]> => (await call('GET', '/api/workloads')).json.data.others.map((o: any) => o.session);
+    await until(async () => (await others()).includes('spare'));
+    const remove = (terminalId: unknown) => call('POST', '/api/terminals/remove', { body: { terminalId } });
+    expect((await remove(`other:${socket}/nothing`)).status).toBe(404);
+    expect((await remove((await roleOf('ask')).terminalId)).status).toBe(404);
+    expect((await remove(7)).status).toBe(404);
+    expect((await roleOf('ask')).runtime).toBe('up');
+    const res = await remove(`other:${socket}/spare`);
+    expect(res.status).toBe(200);
+    expect(res.json.data.others.map((o: any) => o.session)).not.toContain('spare');
+  });
+
+  it('spins a new shell under other terminals, each with a free name', async () => {
+    const spin = async (): Promise<any> => (await call('POST', '/api/terminals/new', { body: {} })).json.data;
+    const first = await spin();
+    const second = await spin();
+    expect(first).toMatchObject({ session: 'sh-1', terminalId: `other:${socket}/sh-1` });
+    expect(second).toMatchObject({ session: 'sh-2', terminalId: `other:${socket}/sh-2` });
+    expect(second.snapshot.others.filter((o: any) => o.session.startsWith('sh-'))).toMatchObject([
+      { session: 'sh-1', runtime: 'up' }, { session: 'sh-2', runtime: 'up' },
+    ]);
+    for (const made of [first, second]) {
+      expect((await call('POST', '/api/terminals/remove', { body: { terminalId: made.terminalId } })).status).toBe(200);
+    }
+  });
+
   it('pushes registry changes on the event stream', async () => {
     const ws = socketTo('/ws/events');
     const seen: any[] = [];
@@ -195,6 +225,19 @@ describe('PTY broker', () => {
     term.ws.close();
     await until(async () => (await roleOf('sh')).clients === 0);
     expect((await roleOf('sh')).runtime).toBe('up');
+  });
+
+  it('marks a role that shows a question as waiting for the human, and clears it after the answer', async () => {
+    const ask = async () => (await call('GET', '/api/workloads')).json.data.workloads.find((w: any) => w.id === 'demo').roles.find((r: any) => r.id === 'ask');
+    wrk(['up', file, 'ask']);
+    await until(async () => (await ask()).runtime === 'up');
+    expect((await ask()).attention).toBeNull();
+    for (const line of ['Do you want to proceed?', '❯ 1. Yes', '  2. No']) tmuxRaw(socket, ['send-keys', '-t', '=demo__ask:', '-l', line + '\n']);
+    await until(async () => (await ask()).attention === 'Do you want to proceed?');
+    tmuxRaw(socket, ['send-keys', '-t', '=demo__ask:', '-l', 'ok, done\n'.repeat(45)]);
+    await until(async () => (await ask()).attention === null);
+    wrk(['down', file, 'ask']);
+    await until(async () => (await ask()).runtime === 'missing');
   });
 
   it('gives two panels on two roles their own screens', async () => {
@@ -248,6 +291,17 @@ describe('read-only file views', () => {
     expect(res.json.data).toMatchObject({ rel: 'ops/board/queue.jsonl', malformed: 1, rows: [{ id: 't7', status: 'done', title: 'seven' }] });
   });
 
+  it('serves the flow of a workload, with what the board and folders hold', async () => {
+    const res = await call('GET', '/api/workloads/demo/flow');
+    expect(res.status).toBe(200);
+    const node = (id: string) => res.json.data.nodes.find((n: any) => n.id === id);
+    expect(node('board').counts).toEqual({ done: 1 });
+    expect(node('folder:findings').files).toBe(2); // the links out of the folder are not counted
+    expect(res.json.data.edges.some((e: any) => e.kind === 'message')).toBe(true);
+    expect((await call('GET', '/api/workloads/nope/flow')).status).toBe(404);
+    expect((await call('GET', '/api/workloads/demo/flow', { auth: false })).status).toBe(401);
+  });
+
   it('lists and reads files inside a declared root only', async () => {
     const list = (await call('GET', '/api/workloads/demo/files/findings')).json.data.map((f: any) => f.path);
     expect(list).toEqual(['f1.md', 'sub/f2.md']);
@@ -273,6 +327,308 @@ describe('read-only file views', () => {
     expect((await call('PUT', '/api/layouts/user.demo', { body: { grid: 1 } })).status).toBe(200);
     expect((await call('GET', '/api/layouts/user.demo')).json.data).toEqual({ grid: 1 });
     expect((await call('PUT', '/api/layouts/..%2Fx', { body: {} })).status).toBe(400);
+  });
+});
+
+describe('help pages', () => {
+  it('lists the pages in reading order and serves one, confined to the help folder', async () => {
+    const help = join(dir, 'help');
+    mkdirSync(join(help, 'guide'), { recursive: true });
+    mkdirSync(join(help, '.git'), { recursive: true });
+    writeFileSync(join(help, 'zebra.md'), 'no heading here\n');
+    writeFileSync(join(help, 'index.md'), '# The manual\n\nSee [guide](guide/one.md).\n');
+    writeFileSync(join(help, 'getting-started.md'), '# Start\n');
+    writeFileSync(join(help, 'guide', 'one.md'), '# Page one\n');
+    writeFileSync(join(help, 'notes.txt'), 'not a page\n');
+    writeFileSync(join(help, '.git', 'config.md'), 'HELPSECRET\n');
+    writeFileSync(join(dir, 'help-secret.md'), 'HELPSECRET\n');
+    symlinkSync(join(dir, 'help-secret.md'), join(help, 'link.md'));
+    symlinkSync(dir, join(help, 'out'));
+    symlinkSync(join(help, '.git', 'config.md'), join(help, 'inner.md'));
+
+    const tree = await call('GET', '/api/help/tree');
+    expect(tree.json.data).toEqual([
+      { path: 'index.md', title: 'The manual' },
+      { path: 'getting-started.md', title: 'Start' },
+      { path: 'zebra.md', title: 'zebra' },
+      { path: 'guide/one.md', title: 'Page one' },
+    ]);
+    const doc = (await call('GET', '/api/help/doc?path=guide/one.md')).json.data;
+    expect(doc).toEqual({ path: 'guide/one.md', title: 'Page one', text: '# Page one\n' });
+
+    for (const path of ['link.md', 'inner.md', 'out/help-secret.md', '../help-secret.md', 'guide/../../help-secret.md', '/etc/hostname', '.git/config.md', 'notes.txt', 'guide', '']) {
+      const res = await call('GET', `/api/help/doc?path=${encodeURIComponent(path)}`);
+      expect([400, 403, 404]).toContain(res.status);
+      expect(res.body).not.toContain('HELPSECRET');
+    }
+    expect((await call('GET', '/api/help/doc')).status).toBe(400);
+    expect((await call('GET', '/api/help/tree', { auth: false })).status).toBe(401);
+    expect((await call('PUT', '/api/help/doc?path=index.md', { body: { text: 'x' } })).status).toBe(404);
+  });
+
+  it('ships a manual whose pages all load and whose links all resolve', async () => {
+    const { createCockpit } = await import('../backend/src/server.js');
+    const real = await createCockpit({ port: 0, token: TOKEN, pollMs: 60_000, staticDir: join(dir, 'no-frontend') });
+    const get = (path: string): Promise<any> => new Promise((resolvePromise, reject) => {
+      http.get({ host: '127.0.0.1', port: real.port, path, headers: { Host: `127.0.0.1:${real.port}`, Authorization: BEARER } }, (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => resolvePromise(JSON.parse(body)));
+      }).on('error', reject);
+    });
+    try {
+      const pages: { path: string; title: string }[] = (await get('/api/help/tree')).data;
+      const paths = new Set(pages.map((p) => p.path));
+      expect(paths.has('index.md')).toBe(true);
+      for (const page of pages) {
+        const doc = (await get(`/api/help/doc?path=${encodeURIComponent(page.path)}`)).data;
+        expect(doc.text.startsWith('# ')).toBe(true);
+        const base = page.path.split('/').slice(0, -1);
+        for (const [, href] of doc.text.matchAll(/\]\(([^)\s]+)\)/g)) {
+          if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#')) continue;
+          const parts = [...base];
+          for (const seg of href.split('#')[0].split('/')) {
+            if (seg === '..') expect(parts.pop(), `${page.path} links out of the manual: ${href}`).toBeDefined();
+            else if (seg !== '.' && seg !== '') parts.push(seg);
+          }
+          expect(paths.has(parts.join('/')), `${page.path} links to ${href}`).toBe(true);
+        }
+      }
+    } finally {
+      await real.close();
+    }
+  });
+});
+
+describe('config layers', () => {
+  const local = join(dir, 'config', 'config.yaml');
+  const general = join(dir, 'general', 'solwrk.yaml');
+  const put = (body: unknown): Promise<Res> => call('PUT', '/api/config/doc', { body });
+  const doc = async (layer: string, id: string): Promise<Res> => call('GET', `/api/config/doc?layer=${layer}&id=${encodeURIComponent(id)}`);
+
+  it('lists the general file, the local file and every workload file', async () => {
+    const tree = (await call('GET', '/api/config/tree')).json.data;
+    expect(tree.map((e: any) => [e.layer, e.id, e.exists, e.form])).toEqual([
+      ['general', 'solwrk.yaml', false, 'settings'], ['local', 'config.yaml', false, 'settings'], ['workload', file, true, 'workload'],
+    ]);
+    expect((await call('GET', '/api/config/tree', { auth: false })).status).toBe(401);
+    expect((await call('PUT', '/api/config/doc', { auth: false, body: { layer: 'local', id: 'config.yaml', text: '', sha: null } })).status).toBe(401);
+  });
+
+  it('saves a settings layer only when it is valid and unchanged underneath, and applies it at once', async () => {
+    const second = makeProject(join(dir, 'two'), readFileSync(file, 'utf8').replace('name: demo', 'name: second'));
+    for (const text of ['poll_ms: 5\n', 'nope: 1\n', 'workloads: [a\n', 'extra_sockets: "x"\n']) {
+      expect((await put({ layer: 'local', id: 'config.yaml', text, sha: null })).status).toBe(422);
+    }
+    expect(existsSync(local)).toBe(false);
+
+    const text = `# this host\nworkloads: ["${second}"]\nterminal_font_size: 15\n`;
+    const saved = await put({ layer: 'local', id: 'config.yaml', text, sha: null });
+    expect(saved.status).toBe(200);
+    expect(readFileSync(local, 'utf8')).toBe(text);
+    expect(statSync(local).mode & 0o777).toBe(0o600);
+    expect((await call('GET', '/api/settings')).json.data).toEqual({ terminal_font_size: 15, terminal_scrollback: 2000 });
+    expect((await call('GET', '/api/workloads')).json.data.workloads.map((w: any) => w.id)).toEqual(['demo', 'second']);
+
+    // a save based on an older version of the file is refused
+    expect((await put({ layer: 'local', id: 'config.yaml', text: '', sha: null })).status).toBe(409);
+    expect((await put({ layer: 'local', id: 'config.yaml', text: '', sha: 'f'.repeat(64) })).status).toBe(409);
+
+    // the general layer is the other file; the local layer sees its values as inherited
+    expect((await put({ layer: 'general', id: 'solwrk.yaml', text: 'terminal_scrollback: 500\nterminal_font_size: 11\n', sha: null })).status).toBe(200);
+    expect(readFileSync(general, 'utf8')).toContain('terminal_scrollback: 500');
+    expect((await call('GET', '/api/settings')).json.data).toEqual({ terminal_font_size: 15, terminal_scrollback: 500 });
+    expect((await doc('local', 'config.yaml')).json.data.inherited).toMatchObject({ terminal_font_size: 11, terminal_scrollback: 500, poll_ms: 2000 });
+
+    // back to nothing set, so the later tests see the workload they started with
+    expect((await put({ layer: 'local', id: 'config.yaml', text: '', sha: saved.json.data.sha })).status).toBe(200);
+    expect((await call('GET', '/api/workloads')).json.data.workloads.map((w: any) => w.id)).toEqual(['demo']);
+  });
+
+  it('reaches no file but YAML files of the config folder, and never the token', async () => {
+    writeFileSync(join(dir, 'config', 'token'), 'TOPSECRET\n');
+    writeFileSync(join(dir, 'config', 'notes.yaml'), 'a: 1\n');
+    symlinkSync(join(dir, 'config', 'token'), join(dir, 'config', 'leak.yaml'));
+    const tree = (await call('GET', '/api/config/tree')).json.data.filter((e: any) => e.layer === 'local').map((e: any) => e.id);
+    expect(tree).toEqual(['config.yaml', 'notes.yaml']);
+    expect((await doc('local', 'notes.yaml')).json.data).toMatchObject({ text: 'a: 1\n', form: null });
+    for (const id of ['token', '../config/token', 'leak.yaml', '/etc/hostname', '.hidden.yaml', 'missing.yaml', 'a/b.yaml']) {
+      const read = await doc('local', id);
+      expect([400, 403, 404]).toContain(read.status);
+      expect(read.body).not.toContain('TOPSECRET');
+      expect([400, 403, 404]).toContain((await put({ layer: 'local', id, text: 'x: 1\n', sha: null })).status);
+    }
+    expect(readFileSync(join(dir, 'config', 'token'), 'utf8')).toBe('TOPSECRET\n');
+    expect((await doc('general', 'other.yaml')).status).toBe(404);
+    expect((await doc('nope', 'x.yaml')).status).toBe(400);
+  });
+
+  it('edits a workload file the registry knows, and refuses one that would not load', async () => {
+    const before = readFileSync(file, 'utf8');
+    const got = (await doc('workload', file)).json.data;
+    expect(got).toMatchObject({ text: before, form: 'workload', error: null, label: 'demo' });
+
+    const broken = await put({ layer: 'workload', id: file, text: before.replace('builtin:ask', 'builtin:no-such-role'), sha: got.sha });
+    expect(broken.status).toBe(422);
+    expect(broken.json.error).toMatch(/^workload\.yaml:\d+: /);
+    expect((await call('POST', '/api/config/check', { body: { layer: 'workload', id: file, text: 'name: demo\n' } })).json.data.problem).toContain('roles');
+    expect((await call('POST', '/api/config/check', { body: { layer: 'workload', id: file, text: before } })).json.data.problem).toBeNull();
+    expect(readFileSync(file, 'utf8')).toBe(before);
+
+    const next = `${before}  - { id: extra, kind: shell, default_up: false }  # added in the cockpit\n`;
+    const saved = await put({ layer: 'workload', id: file, text: next, sha: got.sha });
+    expect(saved.status).toBe(200);
+    expect(readFileSync(file, 'utf8')).toBe(next);
+    expect(await roleOf('extra')).toMatchObject({ kind: 'shell', runtime: 'missing' });
+    expect((await put({ layer: 'workload', id: file, text: before, sha: got.sha })).status).toBe(409);
+    expect((await put({ layer: 'workload', id: file, text: before, sha: saved.json.data.sha })).status).toBe(200);
+    expect(await roleOf('extra')).toBeUndefined();
+
+    // a setting may name any path as a workload file; that must not open the token or a non-YAML file
+    const token = join(dir, 'config', 'token');
+    symlinkSync(token, join(dir, 'tokenlink.yaml'));
+    const local = await doc('local', 'config.yaml');
+    const named = await put({ layer: 'local', id: 'config.yaml', sha: local.json.data.sha, text: `workloads: ["${token}", "${join(dir, 'tokenlink.yaml')}", "${join(dir, 'config', 'notes.yaml')}", /etc/hostname]\n` });
+    expect(named.status).toBe(200);
+    expect((await call('GET', '/api/config/tree')).json.data.filter((e: any) => e.layer === 'workload').map((e: any) => e.id)).toEqual([file]);
+    for (const id of [token, join(dir, 'tokenlink.yaml'), join(dir, 'config', 'notes.yaml')]) {
+      const read = await doc('workload', id);
+      expect(read.status).toBe(404);
+      expect(read.body).not.toContain('TOPSECRET');
+      expect((await put({ layer: 'workload', id, text: before, sha: null })).status).toBe(404);
+    }
+    expect(readFileSync(token, 'utf8')).toBe('TOPSECRET\n');
+    expect((await put({ layer: 'local', id: 'config.yaml', text: '', sha: named.json.data.sha })).status).toBe(200);
+    const aliases = `a: &a [x]\nb: [${Array(150).fill('*a').join(', ')}]\n`;
+    expect((await call('POST', '/api/config/check', { body: { layer: 'local', id: 'config.yaml', text: aliases } })).json.data.problem).toMatch(/alias/i);
+
+    for (const id of ['/etc/hostname', join(root, 'ops', 'board', 'queue.jsonl'), join(dir, 'config', 'token')]) {
+      expect((await doc('workload', id)).status).toBe(404);
+      expect((await put({ layer: 'workload', id, text: before, sha: null })).status).toBe(404);
+    }
+  });
+});
+
+describe('new workloads', () => {
+  const post = (body: unknown): Promise<Res> => call('POST', '/api/config/workload', { body });
+  const ids = async (): Promise<string[]> => (await call('GET', '/api/workloads')).json.data.workloads.map((w: any) => w.id);
+
+  it('creates a workload from each starting point, in the configured folder or a given one', async () => {
+    const teams = join(dir, 'teams');
+    const local = (await call('GET', '/api/config/doc?layer=local&id=config.yaml')).json.data;
+    expect((await call('PUT', '/api/config/doc', { body: { layer: 'local', id: 'config.yaml', text: `workloads_dir: "${teams}"\n`, sha: local.sha } })).status).toBe(200);
+    const info = (await call('GET', '/api/config/new')).json.data;
+    expect(info.dir).toBe(teams);
+    expect(info.templates.map((t: any) => t.id)).toEqual(['team', 'solo', 'shell']);
+
+    for (const template of ['team', 'solo', 'shell']) {
+      const made = await post({ name: `new-${template}`, template });
+      expect(made.status).toBe(200);
+      expect(made.json.data).toMatchObject({ layer: 'workload', id: join(teams, `new-${template}`, 'workload.yaml'), label: `new-${template}`, error: null });
+    }
+    expect(await ids()).toEqual(['demo', 'new-shell', 'new-solo', 'new-team']);
+    expect(readFileSync(join(teams, 'new-team', 'workload.yaml'), 'utf8')).toContain('name: new-team');
+
+    mkdirSync(join(dir, 'elsewhere'));
+    expect((await post({ name: 'far', template: 'shell', dir: join(dir, 'elsewhere') })).json.data.id).toBe(join(dir, 'elsewhere', 'far', 'workload.yaml'));
+  });
+
+  it('never overwrites, never invents folders, and stays out of its own folders', async () => {
+    expect((await post({ name: 'new-team', template: 'shell' })).status).toBe(409); // listed already
+    mkdirSync(join(dir, 'teams', 'taken'));
+    expect((await post({ name: 'taken', template: 'shell' })).status).toBe(409); // the folder exists
+    expect(existsSync(join(dir, 'teams', 'taken', 'workload.yaml'))).toBe(false);
+    expect((await post({ name: 'x', template: 'shell', dir: join(dir, 'no', 'such') })).status).toBe(404);
+    expect(existsSync(join(dir, 'no'))).toBe(false);
+    expect((await post({ name: 'x', template: 'shell', dir: 'relative/path' })).status).toBe(400);
+    expect((await post({ name: 'x', template: 'shell', dir: join(dir, 'config') })).status).toBe(403);
+    expect((await post({ name: 'x', template: 'shell', dir: join(dir, 'state') })).status).toBe(403);
+    for (const name of ['', '../x', 'a/b', 'a b', 'x'.repeat(41)]) expect((await post({ name, template: 'shell' })).status).toBe(400);
+    expect((await post({ name: 'x', template: 'nope' })).status).toBe(400);
+    expect((await call('POST', '/api/config/workload', { auth: false, body: { name: 'y', template: 'shell' } })).status).toBe(401);
+  });
+
+  it('adds an existing workload file only if it loads', async () => {
+    const other = makeProject(join(dir, 'three'), readFileSync(file, 'utf8').replace('name: demo', 'name: third'));
+    expect((await post({ mode: 'add', file: other })).json.data).toMatchObject({ id: other, label: 'third' });
+    expect(await ids()).toContain('third');
+    writeFileSync(join(dir, 'plain.yaml'), 'a: 1\n');
+    expect((await post({ mode: 'add', file: join(dir, 'plain.yaml') })).status).toBe(422);
+    const twin = makeProject(join(dir, 'four'), readFileSync(file, 'utf8'));
+    expect((await post({ mode: 'add', file: twin })).status).toBe(409); // a second "demo"
+    for (const bad of [join(dir, 'config', 'token'), join(dir, 'tokenlink.yaml'), join(dir, 'missing.yaml'), 'rel.yaml', '/etc/hostname']) {
+      const res = await post({ mode: 'add', file: bad });
+      expect([400, 404]).toContain(res.status);
+      expect(res.body).not.toContain('TOPSECRET');
+    }
+  });
+});
+
+describe('the menu of workloads', () => {
+  const ids = async (from = call): Promise<string[]> => (await from('GET', '/api/workloads')).json.data.workloads.map((w: any) => w.id);
+  const remove = (path: string): Promise<Res> => call('POST', '/api/workloads/remove', { body: { file: path } });
+  const state = (name: string): any => JSON.parse(readFileSync(join(dir, 'state', name), 'utf8'));
+  const teams = join(dir, 'teams');
+
+  it('takes a workload off the list, keeps its file, and refuses one that runs', async () => {
+    const shell = join(teams, 'new-shell', 'workload.yaml');
+    expect(await ids()).toContain('new-shell');
+    const gone = await remove(shell);
+    expect(gone.status).toBe(200);
+    expect(gone.json.data.workloads.map((w: any) => w.id)).not.toContain('new-shell');
+    expect(existsSync(shell)).toBe(true);
+    expect(state('known.json')).not.toContain(shell);
+    expect(state('menu.json').hidden).toContain(shell);
+
+    expect((await remove(shell)).status).toBe(404); // not listed any more
+    expect((await remove('/etc/passwd')).status).toBe(404);
+    expect((await call('POST', '/api/workloads/remove', { body: null })).status).toBe(404);
+
+    wrk(['up', file, 'sh']);
+    await until(async () => (await roleOf('sh')).runtime === 'up');
+    const busy = await remove(file);
+    expect(busy.status).toBe(409);
+    expect(busy.json.error).toMatch(/stop the whole workload first/);
+    expect(await ids()).toContain('demo');
+  });
+
+  it('keeps a removed file off the list even when a settings file names it, until it is added again', async () => {
+    const team = join(teams, 'new-team', 'workload.yaml');
+    const local = (await call('GET', '/api/config/doc?layer=local&id=config.yaml')).json.data;
+    const text = `${local.text}workloads:\n  - "${team}"\n`;
+    expect((await call('PUT', '/api/config/doc', { body: { layer: 'local', id: 'config.yaml', text, sha: local.sha } })).status).toBe(200);
+    expect((await remove(team)).status).toBe(200);
+    expect(await ids()).not.toContain('new-team');
+
+    expect((await call('POST', '/api/config/workload', { body: { mode: 'add', file: team } })).status).toBe(200);
+    expect(await ids()).toContain('new-team');
+    expect(state('menu.json').hidden).not.toContain(team);
+  });
+
+  it('remembers the workload that is open, and a workspace per workload', async () => {
+    expect((await call('PUT', '/api/menu', { body: { open: 'new-solo' } })).status).toBe(200);
+    expect((await call('GET', '/api/menu')).json.data).toEqual({ open: 'new-solo' });
+    expect((await call('PUT', '/api/menu', { body: { open: '../x' } })).status).toBe(400);
+    expect((await call('PUT', '/api/menu', { body: { open: 7 } })).status).toBe(400);
+    expect(state('menu.json').open).toBe('new-solo');
+    expect((await call('PUT', '/api/layouts/ws.new-solo', { body: { panels: { a: 1 } } })).status).toBe(200);
+    expect((await call('GET', '/api/layouts/ws.new-solo')).json.data).toEqual({ panels: { a: 1 } });
+  });
+
+  it('shows the same list and the same open workload after the service starts again', async () => {
+    const { createCockpit } = await import('../backend/src/server.js');
+    const again = await createCockpit({ port: 0, token: TOKEN, workloads: [file], pollMs: 300, staticDir: join(dir, 'no-frontend'), helpDir: join(dir, 'help') });
+    const was = port;
+    try {
+      const before = await ids();
+      port = again.port;
+      expect(await ids()).toEqual(before);
+      expect(before).not.toContain('new-shell');
+      expect((await call('GET', '/api/menu')).json.data).toEqual({ open: 'new-solo' });
+    } finally {
+      port = was;
+      await again.close();
+    }
   });
 });
 

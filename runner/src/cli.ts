@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // wrk — the solWrk runner. Reads one workload.yaml and keeps its team of terminals in tmux.
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, existsSync, readdirSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { appendRow, checkRow, foldFile, formatTable, nextTask, rowFromPairs } from '../../shared/src/board.js';
-import { forgetWorkloadFile, knownWorkloadFiles, rememberWorkloadFile } from '../../shared/src/known.js';
+import { hiddenWorkloadFiles, hideWorkloadFile, knownWorkloadFiles, rememberWorkloadFile } from '../../shared/src/known.js';
 import { tmuxConfFile, tmuxSocket } from '../../shared/src/paths.js';
+import { listSkillIds, loadSkill, savedSkillValues, SkillError, skillLaunch, skillSession, skillValues } from '../../shared/src/skills.js';
 import { launchArgv, loadWorkload, SpecError, type Workload } from '../../shared/src/spec.js';
+import { newWorkloadDir } from '../../backend/src/config.js';
+import { skillDown, skillUp } from './skillops.js';
 import { down, findRoles, restart, roleStates, up, type RoleResult } from './ops.js';
 
 const HELP = `wrk — run a standing team of agents and shells from one workload.yaml
@@ -21,7 +24,11 @@ const HELP = `wrk — run a standing team of agents and shells from one workload
   wrk next [front]                     the top open, dependency-clear task
   wrk fold                             the folded board as JSON
   wrk check   [workload]               validate a workload file and print what it expands to
-  wrk forget  [workload]               drop a workload from the known list
+  wrk forget  [workload]               take a workload off the menu (the file stays)
+  wrk add     FILE                     put a workload file on the menu without starting it
+  wrk skill                            the skills in the solWrk folder
+  wrk skill NAME [key=value …]         spin a skill: one Claude session in tmux (see skills/)
+  wrk skill NAME --stop                end that session
 
 [workload] is a path to a workload file or the name of a known workload. Without it, wrk
 uses $WRK_FILE (set inside every pane) or the workload.yaml found from this directory up.`;
@@ -101,13 +108,42 @@ function which(cmd: string): string | null {
 /** Become the role's real command (the pane's process), or run it and pass its status on. */
 function launch(workload: Workload, roleId: string): never {
   const role = findRoles(workload, [roleId])[0];
-  const argv = launchArgv(workload, role);
+  return become(launchArgv(workload, role), workload.root, `role ${role.id}`);
+}
+
+/** The pane of a skill: read the values the starter put in the environment, then become Claude. */
+async function launchSkill(id: string): Promise<never> {
+  const skill = loadSkill(id);
+  let given: unknown = {};
+  try {
+    given = JSON.parse(process.env.SOLWRK_SKILL_VALUES || '{}');
+  } catch {
+    throw new SkillError('SOLWRK_SKILL_VALUES is not JSON');
+  }
+  const dir = newWorkloadDir();
+  if (skill.dir === 'workloads') mkdirSync(dir, { recursive: true });
+  const { argv, cwd } = await skillLaunch(skill, skillValues(skill, [given], true), dir);
+  return become(argv, cwd, `skill ${skill.id}`);
+}
+
+/** Split `key=value` arguments. */
+function pairs(args: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const arg of args) {
+    const at = arg.indexOf('=');
+    if (at < 1) throw new UsageError(`"${arg}" is not key=value`);
+    out[arg.slice(0, at)] = arg.slice(at + 1);
+  }
+  return out;
+}
+
+function become(argv: string[], cwd: string, what: string): never {
   const bin = which(argv[0]);
   if (!bin) {
-    console.error(`wrk launch: "${argv[0]}" is not on PATH, so role ${role.id} cannot start.`);
+    console.error(`wrk launch: "${argv[0]}" is not on PATH, so ${what} cannot start.`);
     process.exit(127);
   }
-  process.chdir(workload.root);
+  process.chdir(cwd);
   const env = { ...process.env };
   // A pane must not look like it is nested inside the session that happened to run `wrk up`.
   delete env.CLAUDECODE;
@@ -209,7 +245,9 @@ async function main(argv: string[]): Promise<number> {
     }
     case 'forget': {
       const { workload } = pick(args);
-      console.log(forgetWorkloadFile(workload.file) ? `forgot ${workload.file}` : 'was not in the known list');
+      const was = !hiddenWorkloadFiles().includes(workload.file);
+      hideWorkloadFile(workload.file); // also keeps a file that a settings file names off the menu
+      console.log(was ? `forgot ${workload.file}` : 'was not on the menu');
       return 0;
     }
     case 'task': {
@@ -239,6 +277,45 @@ async function main(argv: string[]): Promise<number> {
       console.log(JSON.stringify(foldFile(needBoard(workload).file).rows, null, 2));
       return 0;
     }
+    case 'add': {
+      if (args.length !== 1) throw new UsageError('usage: wrk add WORKLOAD_FILE');
+      const workload = loadWorkload(resolve(args[0]));
+      rememberWorkloadFile(workload.file);
+      console.log(`added ${workload.name}  (${workload.file})\nIt is in the cockpit's menu now. Start it: wrk up ${workload.name}`);
+      return 0;
+    }
+    case 'skill': {
+      const [id, ...rest] = args;
+      if (id === undefined) {
+        const ids = listSkillIds();
+        if (ids.length === 0) console.log('no skills yet');
+        for (const one of ids) {
+          try {
+            const s = loadSkill(one);
+            console.log(`${one.padEnd(18)} ${s.description}`);
+            for (const p of s.params) console.log(`    ${p.key}=${String(p.default)}`.padEnd(34) + ` ${p.type}${p.options ? ` (${p.options.join(' | ')})` : ''}  ${p.label}`);
+          } catch (err) {
+            console.log(`${one.padEnd(18)} (invalid) ${(err as Error).message}`);
+          }
+        }
+        return 0;
+      }
+      const skill = loadSkill(id);
+      if (rest.length === 1 && rest[0] === '--stop') {
+        const res = await skillDown(skill);
+        console.log(`skill ${skill.id}: ${res.action}${res.detail ? ` — ${res.detail}` : ''}`);
+        return res.ok ? 0 : 1;
+      }
+      const values = skillValues(skill, [savedSkillValues(skill.id)], false);
+      const res = await skillUp(skill, skillValues(skill, [values, pairs(rest)], true), newWorkloadDir());
+      console.log(`skill ${skill.id}: ${res.action}${res.detail ? ` — ${res.detail}` : ''}`);
+      if (res.ok) console.log(`attach: tmux -L ${tmuxSocket()} attach -t ${skillSession(skill.id)}   ·   or open it in the cockpit (Skills)`);
+      return res.ok ? 0 : 1;
+    }
+    case 'skill-launch': {
+      if (args.length !== 1) throw new UsageError('usage: wrk skill-launch NAME');
+      return launchSkill(args[0]);
+    }
     case 'launch': {
       if (args.length !== 2) throw new UsageError('usage: wrk launch WORKLOAD_FILE ROLE');
       return launch(loadWorkload(args[0]), args[1]);
@@ -251,7 +328,7 @@ async function main(argv: string[]): Promise<number> {
 main(process.argv.slice(2)).then(
   (code) => process.exit(code),
   (err: unknown) => {
-    const known = err instanceof UsageError || err instanceof SpecError || (err instanceof Error && /is not a role of/.test(err.message));
+    const known = err instanceof UsageError || err instanceof SpecError || err instanceof SkillError || (err instanceof Error && /is not a role of/.test(err.message));
     console.error(`wrk: ${known ? (err as Error).message : (err as Error).stack ?? err}`);
     process.exit(known ? 2 : 1);
   },

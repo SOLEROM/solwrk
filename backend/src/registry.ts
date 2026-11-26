@@ -3,16 +3,18 @@
 import { EventEmitter } from 'node:events';
 import { statSync } from 'node:fs';
 import { terminalIdForOther, terminalIdForRole } from '../../shared/src/ids.js';
-import { knownWorkloadFiles } from '../../shared/src/known.js';
+import { attentionOf } from '../../shared/src/attention.js';
+import { hiddenWorkloadFiles, knownWorkloadFiles } from '../../shared/src/known.js';
 import { tmuxSocket } from '../../shared/src/paths.js';
 import type { Activity, OtherTerminal, RoleView, Snapshot, WorkloadView } from '../../shared/src/protocol.js';
 import { loadWorkload, type Workload } from '../../shared/src/spec.js';
-import { listPanes, paneFor, runtimeOf, type PaneInfo } from '../../shared/src/tmux.js';
+import { captureScreen, listPanes, paneFor, runtimeOf, type PaneInfo } from '../../shared/src/tmux.js';
 
 interface Loaded { mtime: number; workload: Workload | null; error: string | null }
 export interface TerminalTarget { socket: string; session: string }
 
-const ACTIVE_WITHIN_SECONDS = 4;
+/** What the registry takes from the app settings. All of it can change while it runs. */
+export interface RegistrySettings { files: string[]; extraSockets: string[]; pollMs: number; activeWithin: number }
 
 export class Registry extends EventEmitter {
   private readonly cache = new Map<string, Loaded>();
@@ -22,14 +24,35 @@ export class Registry extends EventEmitter {
   private lastJson = '';
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<Snapshot> | null = null;
+  private files: string[] = [];
+  private activeWithin = 4;
 
-  constructor(private readonly configured: string[], private readonly extraSockets: string[], private readonly pollMs = 2000) {
+  constructor(private configured: string[], private extraSockets: string[], private pollMs = 2000) {
     super();
   }
 
   start(): void {
     void this.refresh();
     this.timer = setInterval(() => void this.refresh(), this.pollMs);
+  }
+
+  /** Take new settings. The next refresh uses them; a running poll timer is restarted. */
+  configure(next: RegistrySettings): void {
+    this.configured = next.files;
+    this.extraSockets = next.extraSockets;
+    this.activeWithin = next.activeWithin;
+    if (next.pollMs === this.pollMs) return;
+    this.pollMs = next.pollMs;
+    if (!this.timer) return;
+    clearInterval(this.timer);
+    this.timer = setInterval(() => void this.refresh(), this.pollMs);
+  }
+
+  /** The workload files the last refresh looked at, valid or not. */
+  workloadFiles = (): string[] => this.files;
+  /** Read this workload file again on the next refresh, whatever its timestamp. */
+  forget(file: string): void {
+    this.cache.delete(file);
   }
 
   stop(): void {
@@ -51,6 +74,12 @@ export class Registry extends EventEmitter {
       })
       .finally(() => (this.running = null));
     return this.running;
+  }
+
+  /** A refresh that starts now: one already under way may predate a change just made. */
+  async refreshNow(): Promise<Snapshot> {
+    await this.running;
+    return this.refresh();
   }
 
   private load(file: string): Loaded {
@@ -75,7 +104,10 @@ export class Registry extends EventEmitter {
   private async build(): Promise<Snapshot> {
     const socket = tmuxSocket();
     const panes = await listPanes(socket);
-    const files = [...new Set([...this.configured, ...knownWorkloadFiles(), ...panes.map((p) => p.file).filter(Boolean)])];
+    // A file taken off the menu stays off, unless its roles run: those are always shown.
+    const hidden = new Set(hiddenWorkloadFiles());
+    const listed = [...this.configured, ...knownWorkloadFiles()].filter((f) => !hidden.has(f));
+    const files = [...new Set([...listed, ...panes.map((p) => p.file).filter(Boolean)])];
     const byId = new Map<string, Workload>();
     const targets = new Map<string, TerminalTarget>();
     const claimed = new Set<string>();
@@ -103,9 +135,14 @@ export class Registry extends EventEmitter {
         return {
           id: role.id, name: role.name, kind: role.kind, front: role.front, pin: role.pin, defaultUp: role.defaultUp,
           runtime, exitStatus: pane?.dead ? pane.exitStatus : null, clients: pane?.clients ?? 0,
-          activity: activityOf(pane), terminalId,
+          activity: activityOf(pane, this.activeWithin), attention: null, terminalId,
         };
       });
+      // A Claude role that shows a question is waiting for the human: read its screen.
+      await Promise.all(roles.map(async (view) => {
+        const pane = view.kind === 'claude' && view.runtime === 'up' ? paneFor(panes, workload.name, view.id) : undefined;
+        if (pane) view.attention = attentionOf(await captureScreen(pane.session, socket));
+      }));
       views.push({
         id: workload.name, file, root: workload.root, error: null, roles,
         presets: workload.presets,
@@ -129,6 +166,7 @@ export class Registry extends EventEmitter {
     views.sort((a, b) => a.id.localeCompare(b.id));
     const next: Snapshot = { socket, workloads: views, others };
     this.byId = byId;
+    this.files = files;
     this.targets.clear();
     for (const [k, v] of targets) this.targets.set(k, v);
     const json = JSON.stringify(next);
@@ -141,7 +179,7 @@ export class Registry extends EventEmitter {
   }
 }
 
-function activityOf(pane: PaneInfo | undefined): Activity {
+function activityOf(pane: PaneInfo | undefined, activeWithin: number): Activity {
   if (!pane || pane.dead || pane.quietFor === null) return 'unknown';
-  return pane.quietFor <= ACTIVE_WITHIN_SECONDS ? 'active' : 'quiet';
+  return pane.quietFor <= activeWithin ? 'active' : 'quiet';
 }

@@ -1,0 +1,28 @@
+[Unit]
+Description=solWrk cockpit — the web workbench for wrk workloads (terminals in tmux)
+After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=__PROJECT_PATH__
+# The search path of the shell that ran install.sh. A user service otherwise gets a
+# minimal PATH, and the cockpit must find node and tmux, and the roles it starts must
+# find claude. Re-run install.sh after moving any of them; do not edit this by hand.
+Environment="PATH=__PATH__"
+# --skip-deps: never install or build under systemd, so a network hiccup cannot put the
+# service in a restart loop. install.sh checks that the build exists.
+# The port comes from .port at the repo root.
+ExecStart=__PROJECT_PATH__/run.sh --skip-deps__EXTRA_ARGS__
+# Load-bearing: stop or restart must end only the cockpit. A role started from the
+# cockpit runs in a tmux server that belongs to this unit's process group; the default
+# (control-group) would kill that server and every agent with it.
+KillMode=process
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

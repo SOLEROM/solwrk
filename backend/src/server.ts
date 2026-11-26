@@ -3,30 +3,41 @@
 // read-only file views, on one loopback listener.
 import { existsSync, promises as fs } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { isId } from '../../shared/src/ids.js';
+import { hideWorkloadFile, readMenu, setOpenWorkload } from '../../shared/src/known.js';
 import { ensureDir, repoRoot, stateDir } from '../../shared/src/paths.js';
-import type { Envelope, ServerEvent } from '../../shared/src/protocol.js';
+import type { Envelope, ServerEvent, UiSettings } from '../../shared/src/protocol.js';
 import { Auth, lanAddresses, loadOrCreateToken, WS_PROTOCOL } from './auth.js';
 import { Broker } from './broker.js';
-import { defaultPort, loadConfig } from './config.js';
-import { boardView, FileError, FileObserver, listFiles, readFile } from './files.js';
+import { defaultPort, loadSettings } from './config.js';
+import { configCheck, configDoc, configSave, configTree } from './configdocs.js';
+import { helpDoc, helpPages } from './help.js';
+import { addWorkload, createWorkload, newWorkloadInfo } from './newworkload.js';
+import { boardView, FileError, FileObserver, flowView, listFiles, readFile } from './files.js';
 import { LifecycleError, runLifecycle, validateLifecycle } from './lifecycle.js';
+import { removeOther, spinShell } from './otherterminals.js';
 import { Registry } from './registry.js';
+import { saveSkill, skillDoc, skillViews, spinSkill, stopSkill } from './skills.js';
 
 export interface ServerOptions {
   port: number;
   token: string;
+  /** Workload files to show besides those named in the settings files. */
   workloads?: string[];
   extraSockets?: string[];
+  /** Overrides `poll_ms` from the settings files (tests use a short interval). */
   pollMs?: number;
   staticDir?: string;
   extraOrigins?: string[];
   /** Origins allowed to embed the cockpit in a frame (for example a local dock shell). */
   frameAncestors?: string[];
+  /** The folder of manual pages shown by the Help view (default: help/ in this repository). */
+  helpDir?: string;
   /** Bind every interface instead of loopback. The token, Host and Origin checks stay. */
   public?: boolean;
   /** With `public`: extra host names this machine is reached by. */
@@ -46,14 +57,15 @@ const fail = (reply: FastifyReply, status: number, error: string): Envelope<null
   void reply.code(status);
   return { ok: false, data: null, error };
 };
-const LAYOUT_ID = /^(user|auto)\.[A-Za-z0-9_-]{1,40}$/;
+const LAYOUT_ID = /^(user|auto|ws)\.[A-Za-z0-9_-]{1,40}$/; // ws.<workload>: the workspace of one workload
 const LOOPBACK = '127.0.0.1'; // the default bind; --public binds every IPv4 interface
 
 export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
-  const auth = new Auth(options.token, options.extraOrigins, options.public ? options.allowedHosts ?? [] : null);
-  const registry = new Registry(options.workloads ?? [], options.extraSockets ?? [], options.pollMs);
+  const auth = new Auth(options.token, options.extraOrigins, options.public ? [] : null);
+  const registry = new Registry([], [], options.pollMs);
   const broker = new Broker(registry);
   const staticDir = options.staticDir ?? join(repoRoot(), 'frontend', 'dist');
+  const helpDir = options.helpDir ?? join(repoRoot(), 'help');
   const layoutsDir = join(stateDir(), 'layouts');
   const app = Fastify({ logger: false, bodyLimit: 512 * 1024 });
   const eventClients = new Set<WebSocket>();
@@ -71,7 +83,22 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
     broadcast({ t: 'snapshot', data });
   });
 
-  const frameAncestors = ["'self'", ...(options.frameAncestors ?? [])].join(' ');
+  // The settings files are read at start and again after each save in the Config view, so
+  // a change takes effect without a restart. What the options name is always added.
+  let frameAncestors = "'self'";
+  let ui: UiSettings = { terminal_font_size: 13, terminal_scrollback: 2000 };
+  const applySettings = (): void => {
+    const s = loadSettings();
+    const all = (a: string[], b: string[] = []): string[] => [...new Set([...a, ...b])];
+    registry.configure({
+      files: all(s.workloads, options.workloads), extraSockets: all(s.extra_sockets, options.extraSockets),
+      pollMs: options.pollMs ?? s.poll_ms, activeWithin: s.active_within_s,
+    });
+    auth.setAllowedHosts(all(s.allowed_hosts, options.allowedHosts));
+    frameAncestors = ["'self'", ...all(s.frame_ancestors, options.frameAncestors)].join(' ');
+    ui = { terminal_font_size: s.terminal_font_size, terminal_scrollback: s.terminal_scrollback };
+  };
+  applySettings();
 
   // ---- the gate: every request passes here before any route runs ----------------------
   // Static files (the frontend bundle) hold no secrets and are served to any loopback
@@ -107,10 +134,74 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
     return workload;
   };
   app.get<{ Params: { id: string } }>('/api/workloads/:id/board', async (req) => ok(boardView(workloadOr404(req.params.id))));
+  app.get<{ Params: { id: string } }>('/api/workloads/:id/flow', async (req) => ok(await flowView(workloadOr404(req.params.id))));
   app.get<{ Params: { id: string; root: string } }>('/api/workloads/:id/files/:root', async (req) =>
     ok(await listFiles(workloadOr404(req.params.id), req.params.root)));
   app.get<{ Params: { id: string; root: string }; Querystring: { path?: string } }>('/api/workloads/:id/file/:root', async (req) =>
     ok(await readFile(workloadOr404(req.params.id), req.params.root, req.query.path)));
+
+  // The menu of workloads: which one the cockpit showed last, and taking one off the list.
+  // Both are kept in the state folder, so they outlive a restart of the service.
+  app.get('/api/menu', async () => ok({ open: readMenu().open }));
+  app.put<{ Body: { open?: unknown } | null }>('/api/menu', async (req) => {
+    const open = req.body?.open ?? null;
+    if (open !== null && !isId(open)) throw new FileError('open must be a workload name');
+    setOpenWorkload(open);
+    return ok({ open });
+  });
+  app.post<{ Body: { file?: unknown } | null }>('/api/workloads/remove', async (req) => {
+    const view = (await registry.refreshNow()).workloads.find((w) => w.file === req.body?.file);
+    if (!view) throw new FileError('unknown workload file', 404);
+    if (view.roles.some((r) => r.runtime !== 'missing')) throw new FileError(`${view.id} still has terminals in tmux; stop the whole workload first`, 409);
+    hideWorkloadFile(view.file);
+    registry.forget(view.file);
+    return ok(await registry.refreshNow());
+  });
+
+  // "Other terminals": a new shell, and ending a session that is not a role.
+  app.post('/api/terminals/new', async () => ok(await spinShell(registry)));
+  app.post<{ Body: { terminalId?: unknown } | null }>('/api/terminals/remove', async (req) => ok(await removeOther(registry, req.body?.terminalId)));
+
+  app.get('/api/help/tree', async () => ok(await helpPages(helpDir)));
+  app.get<{ Querystring: { path?: string } }>('/api/help/doc', async (req) => ok(await helpDoc(helpDir, req.query.path)));
+
+  // The Config view: the settings files and the workload files, read and saved as text.
+  type ConfigQuery = { layer?: string; id?: string };
+  type ConfigBody = { layer?: unknown; id?: unknown; text?: unknown; sha?: unknown } | null;
+  app.get('/api/settings', async () => ok(ui));
+  app.get('/api/config/tree', async () => ok(await configTree(registry)));
+  app.get<{ Querystring: ConfigQuery }>('/api/config/doc', async (req) => ok(await configDoc(registry, req.query.layer, req.query.id)));
+  app.post<{ Body: ConfigBody }>('/api/config/check', async (req) =>
+    ok({ problem: configCheck(registry, req.body?.layer, req.body?.id, req.body?.text) }));
+  app.put<{ Body: ConfigBody }>('/api/config/doc', async (req) => {
+    const doc = await configSave(registry, req.body?.layer, req.body?.id, req.body?.text, req.body?.sha);
+    if (doc.layer !== 'workload') applySettings();
+    await registry.refreshNow();
+    return ok(await configDoc(registry, doc.layer, doc.id));
+  });
+
+  // New workloads: create one from a starting point, or list a file that exists already.
+  app.get('/api/config/new', async () => ok(newWorkloadInfo()));
+  app.post<{ Body: { mode?: unknown; name?: unknown; dir?: unknown; template?: unknown; file?: unknown } | null }>('/api/config/workload', async (req) => {
+    const file = req.body?.mode === 'add' ? await addWorkload(registry, req.body) : await createWorkload(registry, req.body);
+    return ok(await configDoc(registry, 'workload', file));
+  });
+
+  // The Skills view: the skills in skills/, their parameters, and one tmux session per skill.
+  type SkillRoute = { Params: { id: string }; Body: { values?: unknown } | null };
+  app.get('/api/skills', async () => ok(await skillViews()));
+  app.get<SkillRoute>('/api/skills/:id', async (req) => ok(await skillDoc(req.params.id)));
+  app.put<SkillRoute>('/api/skills/:id/values', async (req) => ok(await saveSkill(req.params.id, req.body?.values)));
+  app.post<SkillRoute>('/api/skills/:id/spin', async (req) => {
+    const run = await spinSkill(req.params.id, req.body?.values);
+    await registry.refreshNow();
+    return ok(run);
+  });
+  app.post<SkillRoute>('/api/skills/:id/stop', async (req) => {
+    const run = await stopSkill(req.params.id);
+    await registry.refreshNow();
+    return ok(run);
+  });
 
   app.post('/api/lifecycle', async (req) => {
     const { verb, file, roles } = validateLifecycle(registry, req.body);
@@ -131,7 +222,10 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
     if (!LAYOUT_ID.test(req.params.id)) return fail(reply, 400, 'bad layout id');
     if (typeof req.body !== 'object' || req.body === null) return fail(reply, 400, 'a layout must be a JSON object');
     ensureDir(layoutsDir);
-    await fs.writeFile(join(layoutsDir, `${req.params.id}.json`), JSON.stringify(req.body), { mode: 0o600 });
+    const target = join(layoutsDir, `${req.params.id}.json`);
+    const tmp = `${target}.${process.pid}.${Date.now()}.tmp`; // replaced in one step: a reader never sees half a layout
+    await fs.writeFile(tmp, JSON.stringify(req.body), { mode: 0o600 });
+    await fs.rename(tmp, target);
     return ok(true);
   });
 
@@ -209,16 +303,12 @@ async function main(): Promise<void> {
     } else throw new Error(`unknown argument: ${args[i]}`);
   }
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('--port needs a port number');
-  const config = loadConfig();
   const token = loadOrCreateToken();
   const extraOrigins = (process.env.SOLWRK_DEV_ORIGIN ?? '').split(',').filter(Boolean);
   const cockpit = await createCockpit({
     port, token, extraOrigins,
-    workloads: [...config.workloads, ...workloads.filter((w) => typeof w === 'string')],
-    extraSockets: config.extraSockets,
-    frameAncestors: config.frameAncestors,
+    workloads: workloads.filter((w) => typeof w === 'string').map((w) => resolve(w)),
     public: open,
-    allowedHosts: config.allowedHosts,
   });
   if (open) {
     console.log(`solWrk cockpit listening on 0.0.0.0:${cockpit.port} (every network interface)`);

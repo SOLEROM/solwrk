@@ -123,7 +123,7 @@ wrk task ID key=value …              append a row to the board ledger
 wrk next [front]                     the top open, dependency-clear task
 wrk fold                             the folded board as JSON
 wrk check   [workload]               validate a workload file
-wrk forget  [workload]               drop a workload from the known list
+wrk forget  [workload]               take a workload off the menu (the file stays)
 ```
 
 `[workload]` is a path to a workload file or the name of one you have started before.
@@ -156,6 +156,8 @@ It listens on `127.0.0.1` only (port 6009, from `.port`) and prints a sign-in li
   activity word. Click a role to open or focus its terminal. Right-click a role or a
   workload for panel actions, layouts, and start / restart / stop, each behind a
   confirmation. Workloads appear by themselves once started with `wrk up`.
+- **Flow.** Under the roles of a workload, `flow` draws the team: who messages whom, who
+  keeps the board, who uses which state folder. The links are read from the roles' prompts.
 - **Workspace.** Drag tabs to split or stack; maximize from the role's right-click menu. Closing a
   panel only detaches. A role that is not running shows a placeholder with "Start role…".
 - **Bottom bar.** Layout presets for the selected workload, and "Save layout" / "Load
@@ -164,17 +166,56 @@ It listens on `127.0.0.1` only (port 6009, from `.port`) and prints a sign-in li
   folders with Markdown rendered inert (no scripts, images or working links).
 - **Other terminals.** Any other session on the solWrk socket, and on sockets listed in the
   config file.
+- **Left menu.** One list: Workloads (with the tree), Skills, Config and Help. The last
+  three each cover the workspace; the terminals stay attached underneath. Drag the bar
+  beside the menu to resize it; "Collapse" turns it into an icon strip.
+- **Skills.** Guided jobs for one Claude agent, one folder per skill in `skills/`. Set a
+  skill's parameters and spin it: one Claude session in tmux, opened as a panel. The
+  shipped skill `new-workload` interviews you and writes a checked `workload.yaml`.
+  See `help/guide/skills-view.md`.
+- **Config.** Every YAML file that configures solWrk, in three layers: General
+  (`config/solwrk.yaml`, in git), Local (`~/.config/solwrk/`) and one file per workload.
+  Each file is edited as a form or as raw YAML; the text is checked before it is saved,
+  and a settings change applies without a restart. "New workload" creates a workload
+  (its own folder with a `workload.yaml`, from a starting point) in the folder you name,
+  by default the `workloads_dir` setting, or lists an existing workload file.
+- **Help.** The manual: the Markdown pages in `help/`, shown as a tree with the open page
+  beside it. It covers the app's logic and every setting. Pages are read from disk each
+  time, so editing one needs no build and no restart (rules in `help/reference/manual.md`).
 
 The mouse wheel scrolls tmux history. Hold Shift to select text.
 
-Optional config, `~/.config/solwrk/config.yaml`:
+Optional app settings, in two YAML files with the same keys: `config/solwrk.yaml` (general,
+in git, every host) and `~/.config/solwrk/config.yaml` (local, this host). A local number
+replaces the general one; a local list is added to it. Edit them in the Config view or by
+hand:
 
 ```yaml
 workloads: [/path/to/workload.yaml]   # always shown, running or not
+workloads_dir: ~/teams                # where "New workload" creates one (default: workloads/ here)
 extra_sockets: [default]              # other tmux sockets to list under "other terminals"
+poll_ms: 2000                         # how often tmux is asked which roles run
+active_within_s: 4                    # output within this many seconds means "active"
+terminal_font_size: 13                # terminal panels in the browser
+terminal_scrollback: 2000
 frame_ancestors: [http://127.0.0.1:6050]   # origins allowed to embed the cockpit in a frame
 allowed_hosts: [mybox.lan]            # with --public: extra names this machine is reached by
 ```
+
+### Run as a service
+
+```
+deploy/systemd/install.sh              # systemd user service `solwrk`, started with --public
+deploy/systemd/install.sh --local      # the same, on 127.0.0.1 only
+deploy/systemd/install.sh --print      # show the unit; change nothing
+deploy/systemd/install.sh --uninstall
+```
+
+Run it from a shell where `node`, `tmux` and `claude` are found: that shell's `PATH` is
+written into the unit. Stop a `./run.sh` that is open in a terminal first, since both use
+the port in `.port`. The sign-in link is in the journal:
+`journalctl --user -u solwrk -n 20`. Stopping or restarting the service never stops a
+role (the unit uses `KillMode=process`); roles stop with `wrk down`.
 
 ### Security
 
@@ -198,7 +239,10 @@ A terminal endpoint is shell access. The backend therefore:
 - starts and stops roles only by running `wrk` with a fixed verb and ids checked against
   the loaded workload;
 - reads project files only inside the declared roots and the workload root after resolving
-  symlinks, serves no hidden files, and has no route that writes them.
+  symlinks, serves no hidden files, and has no route that writes them;
+- writes only configuration: the general settings file, a YAML file directly in the local
+  config folder (never the token, never through a symlink), and a workload file it has
+  already loaded, each checked before it is saved.
 
 The sign-in link is printed to the terminal (and to the journal if you run the cockpit as
 a service), and stays in the browser history; treat both like a password.
@@ -213,11 +257,14 @@ frontend/    tree, Dockview workspace, xterm.js terminals, board and file panels
 workloads/   examples: demo, orchard, docs-km
 tests/       unit and integration tests (real tmux on a throwaway socket)
 install.sh   set up on a host        run.sh   start the cockpit
+deploy/      systemd user service: deploy/systemd/install.sh
+help/        the manual shown by the cockpit's Help view (Markdown)
+config/      solwrk.yaml: the general app settings (the local layer is ~/.config/solwrk/config.yaml)
 reference/   the vendored example    plan0.md, plan1.md, ref0Gpt.md   design history
 ```
 
 Environment variables: `SOLWRK_TMUX_SOCKET` (default `solwrk`), `SOLWRK_CONFIG_DIR`,
-`SOLWRK_STATE_DIR`, `SOLWRK_CLAUDE` (the `claude` binary to launch).
+`SOLWRK_STATE_DIR`, `SOLWRK_GENERAL_CONFIG`, `SOLWRK_CLAUDE` (the `claude` binary to launch).
 
 ## Tests
 
@@ -228,7 +275,8 @@ npm test
 Covers the board fold (including identical folds to the reference `board.sh`), the spec
 and its error messages, `wrk` against a real tmux server, and the backend: the auth gate,
 discovery, lifecycle validation, terminal input and output, memory under an output flood,
-file confinement, and that stopping the backend leaves every role running. A fake `claude`
+file confinement, the manual (every page loads and every link between pages resolves), the
+config layers (what may be saved, what is refused, that the token is out of reach), and that stopping the backend leaves every role running. A fake `claude`
 stands in for the real one, so no agent is started.
 
 ## Not verified yet
@@ -246,6 +294,6 @@ Differences from `plan1.md`:
   last few seconds), not from Claude hooks. Hook-based activity is not built.
 - The tree is hand-written instead of React Arborist; the spec validator is hand-written
   instead of a schema library.
-- A systemd unit, a mainBench dock and a Terminator view (plan Stage 4) are not built.
+- A mainBench dock and a Terminator view (plan Stage 4) are not built.
 - tmux 3.4 can fail to report a pane's exit code when the pane exits while other clients
   connect; the role still shows as exited, without the code.

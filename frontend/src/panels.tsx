@@ -1,9 +1,12 @@
 // Read-only information panels: the folded board, and a workload's state folders.
-import DOMPurify from 'dompurify';
-import { marked } from 'marked';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { BoardView, FileContent, FileEntry } from '../../shared/src/protocol.js';
 import { api } from './api.js';
+import { ConfigPanel } from './Config.js';
+import { assistLabel } from './dock.js';
+import { HelpPanel } from './Help.js';
+import { renderMarkdown } from './markdown.js';
+import { SkillsPanel } from './Skills.js';
 import { CHANGED } from './store.js';
 
 /** Reload when the backend reports a change to this workload's `what`. */
@@ -77,14 +80,20 @@ export function BoardPanel({ workload }: { workload: string }): React.ReactEleme
   );
 }
 
-/** Markdown to inert HTML: no scripts, no styles, no images, and links that go nowhere. */
-function renderMarkdown(text: string): string {
-  const html = marked.parse(text, { async: false, gfm: true });
-  return DOMPurify.sanitize(html, {
-    FORBID_TAGS: ['img', 'picture', 'video', 'audio', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'style', 'svg', 'math', 'link', 'base'],
-    FORBID_ATTR: ['href', 'src', 'srcset', 'style', 'action', 'formaction', 'xlink:href', 'target', 'class', 'id', 'name'],
-    ALLOW_DATA_ATTR: false,
-  });
+/** An assistant view (Skills, Config, Help) covering the workspace. */
+export function AssistPanel({ view }: { view: string }): React.ReactElement {
+  const title = assistLabel(view);
+  return (
+    <section className="assist-cover" aria-label={title}>
+      <div className="assist-head">
+        <b>{title}</b>
+        {view === 'help' && <span className="dim">the solWrk manual</span>}
+        {view === 'config' && <span className="dim">app settings and workload files, as forms or as YAML</span>}
+        {view === 'skills' && <span className="dim">guided jobs: set the parameters, then spin one Claude session</span>}
+      </div>
+      {view === 'help' ? <HelpPanel /> : view === 'config' ? <ConfigPanel /> : <SkillsPanel />}
+    </section>
+  );
 }
 
 const size = (n: number): string => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} kB`);

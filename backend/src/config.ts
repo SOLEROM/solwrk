@@ -1,31 +1,50 @@
-// Cockpit configuration: ~/.config/solwrk/config.yaml (optional).
-//   workloads:      [ /path/to/workload.yaml, … ]   always shown, running or not
-//   extra_sockets:  [ default ]                     other tmux sockets to list under "other terminals"
-//   frame_ancestors: [ http://127.0.0.1:6050 ]      origins allowed to embed the cockpit in a frame
-//   allowed_hosts:  [ mybox.lan ]                   extra names this machine is reached by (with --public)
-import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+// The app settings, read from two YAML layers (see shared/src/settings.ts for the keys):
+//   general  config/solwrk.yaml in the solWrk folder   (kept in git)
+//   local    ~/.config/solwrk/config.yaml              (this host only; wins over general)
+// Both files are optional. A wrong entry is ignored with a message; the rest still counts.
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
-import { configDir, repoRoot } from '../../shared/src/paths.js';
+import { generalConfigFile, localConfigFile, repoRoot } from '../../shared/src/paths.js';
+import { checkSettings, mergeSettings, type AppSettings } from '../../shared/src/settings.js';
 
-export interface CockpitConfig { workloads: string[]; extraSockets: string[]; frameAncestors: string[]; allowedHosts: string[] }
+/** A workload path from a settings file: `~/` is the home folder, a relative path starts at `base`. */
+export const workloadPath = (base: string, path: string): string =>
+  path === '~' || path.startsWith('~/') ? join(homedir(), path.slice(1)) : resolve(base, path);
 
-export function loadConfig(): CockpitConfig {
-  const file = join(configDir(), 'config.yaml');
-  const out: CockpitConfig = { workloads: [], extraSockets: [], frameAncestors: [], allowedHosts: [] };
-  if (!existsSync(file)) return out;
+/** The valid part of one layer. A missing file is an empty layer. Relative workload paths start at `base`. */
+export function readLayer(file: string, base: string): Partial<AppSettings> {
+  let text: string;
   try {
-    const raw = (parse(readFileSync(file, 'utf8')) ?? {}) as Record<string, unknown>;
-    const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : []);
-    out.workloads = strings(raw.workloads).map((p) => resolve(p));
-    out.frameAncestors = strings(raw.frame_ancestors).filter((o) => /^https?:\/\/[A-Za-z0-9.-]+(:\d+)?$/.test(o));
-    out.allowedHosts = strings(raw.allowed_hosts).filter((h) => /^[A-Za-z0-9.-]{1,253}$/.test(h));
-    out.extraSockets = strings(raw.extra_sockets).filter((s) => /^[A-Za-z0-9_.-]{1,40}$/.test(s));
+    text = readFileSync(file, 'utf8');
   } catch (err) {
-    console.error(`solwrk: ignoring ${file}: ${(err as Error).message}`);
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') console.error(`solwrk: cannot read ${file}: ${(err as Error).message}`);
+    return {};
   }
-  return out;
+  let raw: unknown;
+  try {
+    raw = parse(text);
+  } catch (err) {
+    console.error(`solwrk: ignoring ${file}: ${(err as Error).message.split('\n')[0]}`);
+    return {};
+  }
+  const { values, errors } = checkSettings(raw);
+  for (const error of errors) console.error(`solwrk: ${file}: ignoring ${error}`);
+  if (values.workloads) values.workloads = values.workloads.map((p) => workloadPath(base, p));
+  if (values.workloads_dir) values.workloads_dir = workloadPath(base, values.workloads_dir);
+  return values;
 }
+
+export const generalLayer = (): Partial<AppSettings> => readLayer(generalConfigFile(), repoRoot());
+
+/** The settings in force: built-in defaults, then the general layer, then the local one. */
+export function loadSettings(): AppSettings {
+  return mergeSettings(generalLayer(), readLayer(localConfigFile(), dirname(localConfigFile())));
+}
+
+/** The folder in which the Config view creates a new workload, unless another is given. */
+export const newWorkloadDir = (): string => loadSettings().workloads_dir || join(repoRoot(), 'workloads');
 
 export function defaultPort(): number {
   try {

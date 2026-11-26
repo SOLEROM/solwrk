@@ -1,0 +1,25 @@
+# solWrk app settings, general layer: the same on every host, kept in git.
+#
+# A host adds its own values in ~/.config/solwrk/config.yaml (the local layer). There a
+# number replaces the one here, and a list is added to the one here.
+# Edit this file here or in the cockpit: Config > General. A saved change applies at once.
+# Every key is optional. The keys and their limits: help/reference/configuration.md.
+
+# Workload files that are always shown in the menu, running or not.
+# A relative path starts at the solWrk folder. Never write a host path in this file.
+workloads: []
+
+# Where "New workload" in the Config view creates a workload (one folder each).
+# Not set: the workloads folder of solWrk. A host that keeps its teams elsewhere sets
+# this in its local file, for example `workloads_dir: ~/teams`.
+# workloads_dir: workloads
+
+# How often the cockpit asks tmux which roles are running, in milliseconds.
+poll_ms: 2000
+
+# A role is "active" when its terminal printed something within this many seconds.
+active_within_s: 4
+
+# Terminal panels in the browser: text size in pixels, and lines of history kept.
+terminal_font_size: 13
+terminal_scrollback: 2000

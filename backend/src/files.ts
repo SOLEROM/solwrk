@@ -4,7 +4,8 @@ import { existsSync, promises as fs, realpathSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { watch, type FSWatcher } from 'chokidar';
 import { foldFile, sortForStatus } from '../../shared/src/board.js';
-import type { BoardView, FileContent, FileEntry } from '../../shared/src/protocol.js';
+import { buildFlow, type FolderStat } from '../../shared/src/flow.js';
+import type { BoardView, FileContent, FileEntry, FlowView } from '../../shared/src/protocol.js';
 import type { Workload } from '../../shared/src/spec.js';
 
 const MAX_ENTRIES = 500;
@@ -26,6 +27,27 @@ export function boardView(workload: Workload): BoardView {
     rel: workload.board.rel, columns: workload.board.columns, fields: workload.board.fields,
     rows: sortForStatus(fold.rows), malformed: fold.malformed,
   };
+}
+
+/** Who talks to whom in a workload, with what the board and the state folders show now. */
+export async function flowView(workload: Workload): Promise<FlowView> {
+  let rows: ReturnType<typeof foldFile>['rows'] = [];
+  let boardChanged: number | null = null;
+  if (workload.board && existsSync(workload.board.file)) {
+    try { // a board that cannot be read is drawn empty; the board panel says why
+      const file = confined(workload, workload.board.file, 'no board file');
+      rows = foldFile(file).rows;
+      boardChanged = (await fs.stat(file)).mtimeMs;
+    } catch {
+      rows = [];
+    }
+  }
+  const folders: Record<string, FolderStat> = {};
+  for (const key of Object.keys(workload.state)) {
+    const list = await listFiles(workload, key).catch(() => []); // a folder that does not exist yet is empty
+    folders[key] = { files: list.length, changed: list.length ? Math.max(...list.map((f) => f.mtime)) : null };
+  }
+  return buildFlow(workload, { rows, boardChanged, folders });
 }
 
 /** The real path of something that must live inside the workload root, symlinks resolved. */

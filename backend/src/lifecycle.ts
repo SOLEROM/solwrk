@@ -43,9 +43,12 @@ export function validateLifecycle(registry: Registry, body: unknown): { verb: Li
   return { verb: b.verb as LifecycleVerb, file: workload.file, roles: roles as string[] };
 }
 
-export function runLifecycle(verb: LifecycleVerb, file: string, roles: string[]): Promise<LifecycleResult> {
+export const runLifecycle = (verb: LifecycleVerb, file: string, roles: string[]): Promise<LifecycleResult> => runWrk([verb, file, ...roles]);
+
+/** Run `wrk` with these arguments, outside the unit's cgroup when there is one. */
+export function runWrk(args: string[]): Promise<LifecycleResult> {
   if (!existsSync(cliEntry())) return Promise.reject(new LifecycleError('the runner is not built'));
-  const wrk = [process.execPath, cliEntry(), verb, file, ...roles];
+  const wrk = [process.execPath, cliEntry(), ...args];
   const argv = useScope() ? ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--', ...wrk] : wrk;
   return new Promise((resolvePromise) => {
     execFile(argv[0], argv.slice(1), { timeout: 30_000, maxBuffer: 1 << 20 }, (err, stdout, stderr) => {

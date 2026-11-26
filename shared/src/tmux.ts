@@ -62,6 +62,12 @@ export async function listPanes(socket = tmuxSocket()): Promise<PaneInfo[]> {
   return out;
 }
 
+/** What a session's pane shows now, as plain text. Empty if it cannot be read. */
+export async function captureScreen(session: string, socket = tmuxSocket()): Promise<string> {
+  const res = await tmux(['capture-pane', '-p', '-J', '-t', `=${session}:`], socket);
+  return res.code === 0 ? res.stdout : '';
+}
+
 export const runtimeOf = (pane: PaneInfo | undefined): Runtime => (!pane ? 'missing' : pane.dead ? 'exited' : 'up');
 
 /** Find a role's pane by its tags, falling back to the session name. */

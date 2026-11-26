@@ -14,6 +14,7 @@ export function isolate(tag: string): { dir: string; socket: string } {
   process.env.SOLWRK_TMUX_SOCKET = socket;
   process.env.SOLWRK_STATE_DIR = join(dir, 'state');
   process.env.SOLWRK_CONFIG_DIR = join(dir, 'config');
+  process.env.SOLWRK_GENERAL_CONFIG = join(dir, 'general', 'solwrk.yaml');
   process.env.SOLWRK_CLAUDE = join(REPO, 'tests', 'fake-claude.sh');
   process.env.SHELL = '/bin/sh';
   delete process.env.WRK_FILE;

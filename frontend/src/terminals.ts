@@ -22,7 +22,8 @@ export class TermSession {
   private readonly overlay = document.createElement('div');
   private readonly term = new Terminal({
     fontFamily: '"JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace',
-    fontSize: 13, theme: THEME, cursorBlink: true, scrollback: 2000, allowProposedApi: true,
+    fontSize: store.getState().ui.terminal_font_size, scrollback: store.getState().ui.terminal_scrollback,
+    theme: THEME, cursorBlink: true, allowProposedApi: true,
   });
   private readonly fit = new FitAddon();
   private ws: WebSocket | null = null;

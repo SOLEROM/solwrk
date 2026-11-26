@@ -33,6 +33,11 @@ export function configDir(): string {
   );
 }
 
+/** The general settings layer: config/solwrk.yaml in this repository. Tests point it elsewhere. */
+export const generalConfigFile = (): string =>
+  resolve(process.env.SOLWRK_GENERAL_CONFIG ?? join(repoRoot(), 'config', 'solwrk.yaml'));
+export const localConfigFile = (): string => join(configDir(), 'config.yaml');
+
 export function stateDir(): string {
   return resolve(
     process.env.SOLWRK_STATE_DIR ??
