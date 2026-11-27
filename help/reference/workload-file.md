@@ -15,10 +15,14 @@ An unknown key is an error, so a typing mistake does not pass silently.
 name: orchard
 root: .
 name_prefix: ""
+activity_hooks: false
+output_log: false
+output_log_max_kb: 4096
 defaults:
   kind: claude
   permission_mode: acceptEdits
   tools: [Bash, Read, Write, Edit, Grep, Glob]
+  model_source: claude
   model: null
 board:
   file: ops/board/queue.jsonl
@@ -53,11 +57,73 @@ presets:
 | `name` | yes | The workload id. Letters, digits, `-` and `_`; at most 40 characters. |
 | `root` | no | The working directory of every role, relative to this file. Default `.` |
 | `name_prefix` | no | Put before every agent `--name`. Up to 16 letters, digits, `-` or `_`. Use it when two workloads have roles with the same id. |
+| `activity_hooks` | no | `true` starts every Claude role with hooks that report `working`, `idle` and `needs you` to the cockpit. Default `false`. See "Activity hooks" below. |
+| `output_log` | no | `true` writes everything each role prints to a file in the solWrk state folder, to read back after the role was stopped. Default `false`. See "Output log" below. |
+| `output_log_max_kb` | no | The most disk one role's log may take, in kB: a whole number from 64 to 1048576. Default `4096` (4 MB). Used only while `output_log` is `true`. |
 | `defaults` | no | Values for roles that do not set their own. |
 | `board` | no | The task board. Without it the workload has no board. |
 | `state` | no | Folders the cockpit may show, as `key: folder`. |
 | `roles` | yes | The list of roles. It must not be empty. |
 | `presets` | no | Layout buttons for the cockpit's bottom bar. |
+
+## Activity hooks
+
+With `activity_hooks: true`, `wrk` starts each Claude role with `claude --settings {…}`.
+The settings hold hooks only; your own Claude settings, the role's tools and its
+permission mode stay as they are. Each hook runs `runner/activity-hook.sh`, which appends
+one line to `~/.local/state/solwrk/activity/<workload>/<role>.jsonl`:
+
+```
+{"ts":1795700725,"e":"prompt"}
+```
+
+| Word | Written when (Claude hook) | The cockpit shows |
+|------|----------------------------|-------------------|
+| `start` | the role is launched (written by `wrk`) | `idle` |
+| `prompt` | a turn starts: you typed, a peer sent a message, or Claude started one itself (`UserPromptSubmit`) | `working` |
+| `tool` | before and after a tool call (`PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `ElicitationResult`) | `working`, if a turn is under way |
+| `ask` | Claude shows a permission, a plan approval or a question (`PermissionRequest`, `Elicitation`) | `needs you` |
+| `stop` | the turn ends (`Stop`, `StopFailure`) | `idle` |
+| `idle` | Claude has waited for input for a while (`Notification`, kind `idle_prompt`) | `idle` |
+| `end` | the session ends (`SessionEnd`) | the output-based word |
+
+The hooks cannot change what an agent does. The script does not read the prompt or the
+tool call, prints nothing, and always succeeds, so it cannot block a tool or add text to
+a conversation. Messages between agents (`SendMessage`) do not depend on it.
+
+The file is started afresh each time the role starts, and removed when the role is
+started with hooks off. A role started before you turned the hooks on reports nothing
+until you restart it; until then the cockpit shows the output-based word.
+
+## Output log
+
+After `wrk down` the history of a terminal is gone. With `output_log: true`, `wrk` tells
+tmux to copy what each role's pane prints (`pipe-pane`) to a file, so that you can read it
+later: in the cockpit with **Open output log** in the role's menu, or in a terminal with
+`less -R` on the file that `wrk logs` prints.
+
+**The log holds everything the role printed**: commands and their output, what an agent
+showed of files, and any password, token or key that appeared on the screen. It is off
+unless you turn it on, per workload. Keys you type are logged only as far as the program
+echoes them; a password typed at a prompt that does not echo is not in the log.
+
+| | |
+|---|---|
+| Where | `~/.local/state/solwrk/logs/<workload>/<role>.log`, and `<role>.log.1` once the log has been rotated. In the state folder of solWrk, never in the workload's own folder. |
+| Who can read it | Your user only: the folders have mode 0700, the files 0600. |
+| What it is | The raw output of the terminal, with its colour and cursor codes. |
+| Which roles | Every role of the workload, agents and shells. There is no setting per role. Skill sessions and "other terminals" are never logged. |
+| The limit | `output_log_max_kb` per role. When the file reaches half of it, it becomes `<role>.log.1`, in place of the one before, and a new file starts. So the oldest output is dropped, the newest half of the limit at least is always kept, and the two files together never take more than the limit. |
+| When it starts | When a role is started or restarted with the option on. A role that was already running is not logged until you restart it. |
+| When it stops | When the role is stopped, or restarted after the option was taken out. A running role stays logged until then; the cockpit marks it `log` all the while. |
+| Restart | The log goes on in the same file. Each start adds a line `--- solWrk: <role> started <time> ---`. |
+| `wrk down` | Stops the writing and keeps the files. That is the purpose. |
+| Deleting | **Delete output log…** in the role's menu or in the log panel, or `wrk logs [workload] --delete [roles…]`. The log of a role that is being logged is emptied and goes on from there. Nothing deletes a log by itself: the limit only caps it. |
+
+`wrk up` says `output log: ON` with the folder when it starts roles of such a workload,
+`wrk status` marks each logged role `[output logged]`, and `wrk logs` lists the files.
+If the log file cannot be written, the role starts all the same and `wrk` says
+`no output log` with the reason.
 
 ## `defaults`
 
@@ -66,7 +132,8 @@ presets:
 | `kind` | `claude` | `claude` or `shell`. |
 | `permission_mode` | `acceptEdits` | The Claude permission mode. All Claude roles of one workload must use the same one. |
 | `tools` | `[Bash, Read, Write, Edit, Grep, Glob]` | The allowed tools. |
-| `model` | none | The model. Without it Claude uses its own default. |
+| `model_source` | the app setting `model_source` | `claude` or `local`: where the Claude roles of this workload find their model. `claude` is Claude Code's own models. `local` is the local model server of the [app settings](configuration.md#models), which Claude Code then talks to instead. One choice for the whole workload. |
+| `model` | none | The model of every role that names none: a model of the source above. Without it, under `claude`, Claude uses its own default; under `local`, the app setting `local_model` is used. |
 
 ## `board`
 
@@ -102,7 +169,7 @@ of the same name.
 | `boot` | claude | The first message: `builtin:<name>`, a file path, or inline text. |
 | `tools` | claude | The allowed tools of this role. |
 | `permission_mode` | claude | Must be equal for all Claude roles. |
-| `model` | claude | The model of this role. |
+| `model` | claude | The model of this role: a model of the workload's model source. Default from `defaults`. |
 | `command` | shell | The command to run. Without it the role is an interactive login shell. |
 | `pin` | all | `true` keeps the role in the left column of the layouts. |
 | `fronts` | all | A list of fronts. The role becomes `<id>-<front>` for each. |

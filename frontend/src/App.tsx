@@ -1,42 +1,38 @@
 import { useEffect, useRef, useState } from 'react';
-import type { PresetLayout } from '../../shared/src/protocol.js';
+import { INPUT_HINT, layoutHint } from '../../shared/src/layouthint.js';
+import { topBarCounts, workloadCrumb } from '../../shared/src/runstate.js';
 import { adoptTokenFromUrl, api, getToken, setToken, whenSignedOut } from './api.js';
-import { applyPreset, loadLayout, mountDock, restoreInitial, saveLayout } from './dock.js';
+import { applyPreset, mountDock, presetsOf, restoreInitial } from './dock.js';
+import { LayoutActions, LayoutsDialogView, NamedLayoutButtons } from './Layouts.js';
+import { NotifySwitch, startNotifications } from './notify.js';
 import { AssistPanel } from './panels.js';
-import { connectEvents, loadUi, useStore } from './store.js';
+import { connectEvents, loadShortcuts, loadUi, useStore } from './store.js';
 import { Rail } from './Rail.js';
-
-const DEFAULT_PRESETS: { name: string; layout: PresetLayout }[] = [
-  { name: 'Manager focus', layout: 'mgr-wide' }, { name: 'Worker grid', layout: 'grid' },
-  { name: 'All', layout: 'all' }, { name: 'Knowledge', layout: 'knowledge' },
-];
+import { AddFront } from './AddFront.js';
+import { whenMenuToggle } from './commands.js';
+import { installKeys } from './keys.js';
+import { Keys } from './Keys.js';
+import { Menu } from './Menu.js';
+import { Palette } from './Palette.js';
 
 function Overlays(): React.ReactElement {
-  const menu = useStore((s) => s.menu);
   const confirm = useStore((s) => s.confirm);
   const toast = useStore((s) => s.toast);
+  const report = useStore((s) => s.report);
   const set = useStore((s) => s.set);
   useEffect(() => {
     const close = (): void => { if (useStore.getState().menu) set({ menu: null }); };
-    const key = (e: KeyboardEvent): void => { if (e.key === 'Escape') set({ menu: null, confirm: null }); };
+    const key = (e: KeyboardEvent): void => { if (e.key === 'Escape') set({ menu: null, confirm: null, report: null }); };
     window.addEventListener('click', close);
     window.addEventListener('keydown', key);
     return () => { window.removeEventListener('click', close); window.removeEventListener('keydown', key); };
   }, [set]);
   return (
     <>
-      {menu && (
-        <div className="menu" style={{ left: Math.min(menu.x, window.innerWidth - 250), top: Math.min(menu.y, window.innerHeight - menu.items.length * 28 - 16) }}>
-          {menu.items.map((item, i) => item.separator ? <div key={i} className="sep" /> : (
-            <button key={i} disabled={item.disabled} className={item.danger ? 'danger' : ''} onClick={() => { set({ menu: null }); item.run?.(); }}>
-              {item.label}
-            </button>
-          ))}
-        </div>
-      )}
+      <Menu />
       {confirm && (
         <div className="scrim" onClick={() => set({ confirm: null })}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()}>
+          <div className="dialog" role="alertdialog" aria-label={confirm.title} onClick={(e) => e.stopPropagation()}>
             <h3>{confirm.title}</h3>
             <p>{confirm.text}</p>
             <div className="buttons">
@@ -46,7 +42,16 @@ function Overlays(): React.ReactElement {
           </div>
         </div>
       )}
-      {toast && <div className={`toast ${toast.bad ? 'bad' : ''}`} onClick={() => set({ toast: null })}>{toast.text}</div>}
+      {report && (
+        <div className="scrim" onClick={() => set({ report: null })}>
+          <div className="dialog report" role="alertdialog" aria-label={report.title} onClick={(e) => e.stopPropagation()}>
+            <h3>{report.title}</h3>
+            <ul>{report.lines.map((line, i) => <li key={i} className={line.bad ? 'bad' : ''}>{line.text}</li>)}</ul>
+            <div className="buttons"><button className="primary" autoFocus onClick={() => set({ report: null })}>Close</button></div>
+          </div>
+        </div>
+      )}
+      {toast && <div className={`toast ${toast.bad ? 'bad' : ''}`} role="status" data-testid="toast" onClick={() => set({ toast: null })}>{toast.text}</div>}
     </>
   );
 }
@@ -55,10 +60,10 @@ function SignIn(): React.ReactElement {
   const [value, setValue] = useState('');
   return (
     <div className="scrim">
-      <form className="dialog" onSubmit={(e) => { e.preventDefault(); if (value.trim()) { setToken(value); window.location.reload(); } }}>
+      <form className="dialog" role="dialog" aria-label="Sign in" onSubmit={(e) => { e.preventDefault(); if (value.trim()) { setToken(value); window.location.reload(); } }}>
         <h3>solWrk cockpit — sign in</h3>
         <p>This cockpit gives access to live terminals, so it needs the access token. Open the link that <code>run.sh</code> printed, or paste the token from <code>~/.config/solwrk/token</code>.</p>
-        <input type="password" autoFocus autoComplete="off" placeholder="access token" value={value} onChange={(e) => setValue(e.target.value)} />
+        <input type="password" autoFocus autoComplete="off" placeholder="access token" aria-label="Access token" value={value} onChange={(e) => setValue(e.target.value)} />
         <div className="buttons"><button className="primary" type="submit">Sign in</button></div>
       </form>
     </div>
@@ -113,7 +118,11 @@ export function App(): React.ReactElement {
     setCollapsed(next);
     try { window.localStorage.setItem(COLLAPSED_KEY, next ? '1' : '0'); } catch { /* not remembered, still toggled */ }
   };
+  const toggleRef = useRef(toggleCollapsed);
+  toggleRef.current = toggleCollapsed;
+  useEffect(() => whenMenuToggle(() => toggleRef.current()), []);
   const signedIn = useStore((s) => s.signedIn);
+  const paletteKey = useStore((s) => s.shortcuts['palette.open']?.[0]);
   const [checked, setChecked] = useState(false);
   const dockRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(false);
@@ -124,6 +133,7 @@ export function App(): React.ReactElement {
   const assist = useStore((s) => s.assist);
   const empty = useStore((s) => s.openPanels.length === 0);
   const active = snapshot?.workloads.find((w) => w.id === activeId);
+  const saveHint = layoutHint(useStore((s) => s.layoutSave));
 
   useEffect(() => {
     if (mounted.current || !dockRef.current) return;
@@ -136,6 +146,9 @@ export function App(): React.ReactElement {
       setChecked(true);
       if (ok) {
         loadUi();
+        void loadShortcuts();
+        installKeys();
+        startNotifications();
         connectEvents();
       }
     };
@@ -150,15 +163,22 @@ export function App(): React.ReactElement {
   }, [ready]);
 
   const roles = snapshot?.workloads.flatMap((w) => w.roles) ?? [];
-  const presets = active && active.presets.length > 0 ? active.presets : DEFAULT_PRESETS;
+  const crumb = active ? workloadCrumb(active) : null;
+  const counted = active && !active.error ? active : undefined; // a file that does not load has no roles to count
+  const presets = presetsOf(active);
   return (
     <div className={`app ${collapsed ? 'collapsed' : ''}`} style={{ '--side': `${collapsed ? SIDE_COLLAPSED : side}px` } as React.CSSProperties}>
       <header>
         <span className="brand">solWrk</span>
-        <span className="dim">cockpit</span>
+        {crumb
+          ? <span className="crumb" title={`${active?.file ?? ''}\nroot: ${active?.root || 'not known'}`}>{crumb.project !== null && `${crumb.project} / `}<b>{crumb.workload}</b></span>
+          : <span className="dim">cockpit</span>}
         <span className="spacer" />
         {roles.some((r) => r.attention) && <span className="needs-badge" role="status" title={roles.filter((r) => r.attention).map((r) => `${r.name}: ${r.attention}`).join('\n')}>{roles.filter((r) => r.attention).length} waiting for you</span>}
-        <span className="dim">{roles.filter((r) => r.runtime === 'up').length} up · {roles.filter((r) => r.runtime === 'exited').length} exited · tmux socket {snapshot?.socket ?? '…'}</span>
+        {signedIn && <NotifySwitch />}
+        <span className="dim counts" title={counted ? `Roles of ${counted.id}` : 'Roles of all workloads'}>{topBarCounts(counted?.roles ?? roles, counted !== undefined)}</span>
+        <span className="dim socket">tmux socket {snapshot?.socket ?? '…'}</span>
+        {checked && <span className={`chip ${signedIn ? '' : 'out'}`} title={signedIn ? 'This browser holds the access token for this address.' : 'This browser holds no valid access token.'}>{window.location.host} · {signedIn ? 'signed in' : 'signed out'}</span>}
         <span className={`link ${link}`}>{link === 'live' ? 'live' : link === 'lost' ? 'backend unreachable — terminals keep running' : 'connecting'}</span>
       </header>
       <aside><Rail collapsed={collapsed} onToggle={toggleCollapsed} /></aside>
@@ -177,11 +197,17 @@ export function App(): React.ReactElement {
         <span className="dim">Layout for</span>
         <b>{active?.id ?? '—'}</b>
         {active && presets.map((p) => <button key={p.name} onClick={() => applyPreset(active, p.layout)}>{p.name}</button>)}
+        {active && !active.error && <NamedLayoutButtons workload={active.id} />}
         <span className="spacer" />
-        {active && <button onClick={() => loadLayout(active.id)}>Load saved</button>}
-        {active && <button onClick={() => saveLayout(active.id)}>Save layout</button>}
+        {active && !active.error && <LayoutActions workload={active.id} />}
+        {saveHint && <span className={`hint ${saveHint.bad ? 'bad' : ''}`} role="status" title={saveHint.title}>{saveHint.text}</span>}
+        {paletteKey && <span className="hint keys-hint" title="The command palette: every command, role and layout by typing. Help › Keyboard shortcuts shows the rest; Config › Keyboard shortcuts changes them."><Keys combo={paletteKey} /> commands</span>}
+        <span className="hint" title="What you type goes to the terminal of the panel that has the focus, never to several at once.">{INPUT_HINT}</span>
       </footer>
       {assist && <AssistPanel view={assist} />}
+      {active && !active.error && <LayoutsDialogView workload={active.id} reserved={presets.map((p) => p.name)} />}
+      <AddFront />
+      <Palette />
       <Overlays />
       {checked && !signedIn && <SignIn />}
     </div>

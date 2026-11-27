@@ -18,7 +18,7 @@ stop. The project owns its files.**
 
 What follows from it:
 
-- Closing or moving a panel never stops anything. It only detaches a view.
+- Closing, hiding or moving a panel never stops anything. It only detaches a view.
 - Closing the browser, or stopping the cockpit, leaves every agent running.
 - Only `wrk` starts and stops a role. The cockpit's Start, Restart and Stop actions call
   `wrk` for you.
@@ -44,11 +44,17 @@ Start here:
 
 How things work:
 
-- [The cockpit](guide/cockpit.md): the left menu, panels, layouts, terminal keys.
+- [The cockpit](guide/cockpit.md): the left menu, panels, layouts, notifications, terminal keys.
+- [Keyboard shortcuts](guide/shortcuts.md): the command palette, the default keys with
+  keyboard drawings, and how to change them.
 - [The Config view](guide/config-view.md): the app settings and the workload files, as
   forms or as YAML.
-- [The Skills view](guide/skills-view.md): guided jobs for one agent, such as
-  `new-workload`, which interviews you and writes a workload file.
+- [The Skills view](guide/skills-view.md): guided jobs for one agent. `new-workload`
+  interviews you and writes a workload file. Nine more work on a team that exists:
+  `add-role`, `plan-board`, `review-workload`, `tune-prompt`, `why-stuck`, `groom-board`,
+  `triage-findings`, `status-report` and `handoff`.
+- [Skills](skills/index.md): one short page per skill: what it does, how it works, and
+  where in the cockpit it is wired.
 - [Workloads and roles](guide/workloads.md): how a team runs, and what start and stop do.
 - [Prompts and boot turns](guide/prompts.md): what an agent is told, and template variables.
 - [The task board](guide/board.md): the ledger, and how tasks are picked.

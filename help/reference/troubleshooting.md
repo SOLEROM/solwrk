@@ -12,19 +12,38 @@
 | The page says the frontend is not built | Run `./install.sh`. |
 | A workload is not in the menu | Start it once with `wrk up`, or add it in the Config view (**New workload**, then **Add an existing file**), or add its file to `workloads` in a settings file. |
 | **invalid workload file** in the menu | The line under it gives the file, line and reason. Fix the file; the menu updates by itself. Drop a file that is gone with `wrk forget`. |
+| The switch says `notify: title only` | The browser cannot show notifications here: the address is plain HTTP (`--public`), or notifications are blocked for it. Hold the pointer over the switch to read which. The count in the tab title still works. See "Notifications" in [The cockpit](../guide/cockpit.md). |
+| `notify: on`, but no notification appears | They are sent only while the cockpit tab is in the background, and only for a change (a role starts to need you, or exits). Check also that the operating system shows browser notifications and is not in a "do not disturb" mode. |
 | The Help view says no pages were found | The `help/` folder of solWrk is missing or empty. |
 
 ## Roles
 
 | What you see | Cause and what to do |
 |--------------|----------------------|
-| A role is **exited** right after start | Open its panel and read the last lines. A common cause is that `claude` is not on `PATH`: the pane then says so. |
+| A role is **exited** right after start | Open its panel and read the last lines. A common cause is that `claude` is not on `PATH`: the pane then says so. Once the cause is fixed, use **Restart role…** in the line below the terminal. |
+| A pane says `uses a local model, but none is named` | The model source is `local` and neither the role, nor the workload's `defaults`, nor the app setting `local_model` names a model. Choose one in the Config view, then restart the role. |
+| A pane says `has the model "…", a Claude model, but the model source is local` | The workload's source is `local` (its own `defaults.model_source`, or the app setting), and the role or the `defaults` still name a Claude model. Choose a local model for it in the Config view, or set the workload's model source to **Claude Code**. |
+| A role with a local model starts, then every turn fails | The local model server is not running at `local_model_url`, or it does not have the model. The Config view lists what the server has. For Ollama: `ollama list`, `ollama pull <model>`. |
+| A model list in the Config view says the local server could not be asked | Nothing answers at `local_model_url` (app settings, **Models**). Start the server or correct the address, save, and open the file again. |
 | `"claude" is not on PATH` under the service | Run `deploy/systemd/install.sh` again from a shell where `claude` is found. Its `PATH` is written into the unit. |
-| Two agents with the same name | Two workloads have a role with the same id. Set `name_prefix` in one of them. |
+| Two agents with the same name | Two workloads have a role with the same id. Set `name_prefix` in one of them. Until then a message to that name is not delivered: `SendMessage` answers that two agents have the name. `wrk` refuses the second one (next row). Agent names are also shared with Claude sessions that solWrk did not start; `wrk` cannot see those. |
+| `wrk up` says `refused — an agent named "…" already runs in workload …` | Another workload on this host runs an agent of that name. Set a different `name_prefix` in one of the two workload files, then start the role again. A role that is already running keeps its old name until it is restarted. |
+| The findings row shows no `(n unfiled)`, or a finding shows no writer | Filing is shown only when the workload has a role with the id `scribe`. The writer is the `owner` of the finding's task on the board: the file name must start with the task id, or the task's `result` must name the file. |
+| A role shows `active` / `quiet`, not `working` / `idle` | The workload has no `activity_hooks: true`, or the role was started before it was set. Restart the role. Shell roles never show `working` or `idle`. |
+| A role stays `working` after you pressed Esc | Claude sends no signal for an interrupted turn. The cockpit shows `idle` after the terminal stood still for 15 seconds. |
+| **Open output log** is greyed out, or the log is empty | The workload file has no `output_log: true`, or the role was started before it was set: a role is logged from its next start or restart. `wrk logs` shows what is on disk. |
+| A role still shows `log` after `output_log` was taken out | A running role stays logged until it is restarted or stopped. Restart it. |
+| The start of an output log is missing | The log is capped by `output_log_max_kb` and keeps the newest output. The panel also shows only the newest 1 MB until you choose **Show more**. |
+| The last lines before a stop are missing in an output log | After a lot of output the log is behind the terminal for a moment, and what tmux has not handed to the log yet is dropped when the session ends (**Stop role…**, `wrk down`). A role that ends by itself, and a restart, lose nothing. |
+| In an output log written before 2026-11-27, a restart is drawn over the screen before it | The start line of those logs moved the cursor to the top when the log is replayed. New start lines do not. Read the old log with `less -R` on the file (`wrk logs` shows where it is), or delete it. |
 | A prompt change has no effect | A prompt is read when the role starts. Restart the role. |
 | An agent lost its context | `restart` starts a new Claude session. Keep what must last in files. |
 | A terminal has the wrong size | Another client is attached to the same role. The size follows the client used last; click into the panel. |
-| The wheel does not scroll, or text cannot be selected | The wheel scrolls tmux history. Hold Shift and drag to select. |
+| The wheel does not scroll, or text cannot be selected | The wheel scrolls tmux history. Hold Shift and drag to select; the selection is copied when you release the button. |
+| Selected text is not on the clipboard | On a plain-HTTP address (`--public`) some browsers refuse the clipboard; a red note says so. Keep the selection, right-click it and choose Copy. **Copy screen** in the role's menu is the way without Shift. |
+| After a search, typing in the terminal does nothing | The find bar is still open, so the terminal is in the copy mode of tmux and shows `[n/m]` at the top right. Press Esc in the find bar, or `q` in the terminal. |
+| Find says `not found` in red at once, for every text | The backend is older than the page: restart the cockpit service. |
+| A click on a web address opens nothing | Only `http://` and `https://` addresses open, with a plain left click (no Shift, no drag). The browser may block the new tab as a pop-up: allow pop-ups for the cockpit's address. |
 
 ## The board
 
@@ -47,7 +66,15 @@ journalctl --user -u solwrk -n 50 --no-pager
 
 ## What is not built or not verified
 
-- The activity word comes from terminal output, not from Claude's own state.
-- With tmux 3.4 an exited role is sometimes shown without its exit code.
-- Whether an idle agent started this way is always woken by a message from a peer has
-  not been verified on every host.
+- Without `activity_hooks: true` in the workload file, the activity word comes from
+  terminal output, not from Claude's own state.
+- A tmux built with libutempter (tmux 3.4 on Debian and Ubuntu) sometimes does not notice
+  at once that the program of a role has ended. solWrk sees this and makes tmux look again,
+  so the role shows its exit code; the time of the exit is then the moment solWrk looked
+  (at most one refresh interval late).
+- Notifications were checked in headless Chromium with a stand-in for the browser's
+  `Notification` object. That a real desktop shows them, and that a click on one brings
+  the browser window to the front, depends on the browser and the desktop and was not
+  checked.
+- That a message from a peer wakes an idle agent, and which hooks Claude fires, was
+  checked with Claude Code 2.1.332 only. A much older or newer Claude may differ.

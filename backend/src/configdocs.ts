@@ -1,5 +1,6 @@
 // The Config view's files: the general settings (config/solwrk.yaml in this folder), the
-// YAML files in the local config folder, and the workload files the registry knows.
+// YAML files in the local config folder (the keyboard shortcuts among them), and the
+// workload files the registry knows.
 // These are the only files the cockpit writes on request. A target is never a free path:
 // it is one fixed file, a checked name inside the config folder, or a file the registry
 // already loads. Every save is checked first and refused if the file would not load.
@@ -11,6 +12,7 @@ import { LineCounter, parseDocument } from 'yaml';
 import { configDir, generalConfigFile, repoRoot, stateDir } from '../../shared/src/paths.js';
 import type { ConfigDoc, ConfigEntry, ConfigForm, ConfigLayer } from '../../shared/src/protocol.js';
 import { checkSettings, mergeSettings } from '../../shared/src/settings.js';
+import { checkShortcuts } from '../../shared/src/shortcuts.js';
 import { parseWorkload } from '../../shared/src/spec.js';
 import { generalLayer } from './config.js';
 import { FileError } from './files.js';
@@ -19,6 +21,10 @@ import type { Registry } from './registry.js';
 const MAX_BYTES = 256 * 1024;
 const GENERAL_ID = 'solwrk.yaml';
 const LOCAL_MAIN = 'config.yaml';
+/** The keyboard shortcuts: a file of this host, read by the cockpit (shared/src/shortcuts.ts has its format). */
+export const LOCAL_SHORTCUTS = 'shortcuts.yaml';
+/** The files that are offered before they exist: a save creates them. */
+const creatable = (t: Target): boolean => t.layer === 'general' || t.id === LOCAL_MAIN || (t.layer === 'local' && t.id === LOCAL_SHORTCUTS);
 /** A YAML file name in the config folder. The token file has no such name and is never reachable. */
 const LOCAL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,60}\.ya?ml$/;
 
@@ -64,6 +70,7 @@ function target(registry: Registry, layer: unknown, id: unknown): Target {
   if (layer === 'local') {
     if (!LOCAL_NAME.test(id)) throw new FileError('bad config file name');
     const main = id === LOCAL_MAIN;
+    if (id === LOCAL_SHORTCUTS) return { layer, id, file: join(configDir(), id), form: 'shortcuts', label: 'Keyboard shortcuts', mode: 0o600 };
     return { layer, id, file: join(configDir(), id), form: main ? 'settings' : null, label: main ? 'App settings' : id, mode: 0o600 };
   }
   if (layer === 'workload') {
@@ -121,6 +128,10 @@ function problem(t: Target, text: string): string | null {
   } catch (err) {
     return (err as Error).message.split('\n')[0];
   }
+  if (t.form === 'shortcuts') {
+    const found = checkShortcuts(data).errors;
+    return found.length > 0 ? found.join('\n') : null;
+  }
   if (t.form !== 'settings') return null;
   const { errors } = checkSettings(data);
   return errors.length > 0 ? errors.join('\n') : null;
@@ -135,8 +146,9 @@ export async function configTree(registry: Registry): Promise<ConfigEntry[]> {
   };
   await add('general', GENERAL_ID);
   await add('local', LOCAL_MAIN);
+  await add('local', LOCAL_SHORTCUTS);
   const names = await fs.readdir(configDir(), { withFileTypes: true }).catch(() => []);
-  for (const name of names.filter((e) => e.isFile() && LOCAL_NAME.test(e.name) && e.name !== LOCAL_MAIN).map((e) => e.name).sort().slice(0, 50)) {
+  for (const name of names.filter((e) => e.isFile() && LOCAL_NAME.test(e.name) && e.name !== LOCAL_MAIN && e.name !== LOCAL_SHORTCUTS).map((e) => e.name).sort().slice(0, 50)) {
     await add('local', name);
   }
   const fixed = out.length;
@@ -148,7 +160,7 @@ export async function configTree(registry: Registry): Promise<ConfigEntry[]> {
 export async function configDoc(registry: Registry, layer: unknown, id: unknown): Promise<ConfigDoc> {
   const t = target(registry, layer, id);
   const text = await read(t);
-  if (text === null && !(t.layer === 'general' || t.id === LOCAL_MAIN)) throw new FileError('no such config file', 404);
+  if (text === null && !creatable(t)) throw new FileError('no such config file', 404);
   const inherited = t.form !== 'settings' ? null : mergeSettings(t.layer === 'local' ? generalLayer() : {});
   return {
     ...entry(t, text !== null, t.form === 'workload' ? problem(t, text ?? '') : null),
@@ -174,11 +186,27 @@ export function configSave(registry: Registry, layer: unknown, id: unknown, text
 }
 let saving: Promise<unknown> = Promise.resolve();
 
+/**
+ * Change a workload file in place: `change` gets the text on disk and returns the new one.
+ * The same path as a save from the Config view, in the same queue: the result must load as
+ * a workload, it replaces the file in one step, and if the file changes on disk between the
+ * read and the write, nothing is written (409).
+ */
+export function workloadEdit(registry: Registry, file: string, change: (text: string) => string): Promise<ConfigDoc> {
+  const run = saving.then(async () => {
+    const now = await read(target(registry, 'workload', file));
+    if (now === null) throw new FileError('no such config file', 404);
+    return saveNow(registry, 'workload', file, change(now), sha(now));
+  });
+  saving = run.catch(() => undefined);
+  return run;
+}
+
 async function saveNow(registry: Registry, layer: unknown, id: unknown, text: unknown, base: unknown): Promise<ConfigDoc> {
   if (typeof text !== 'string') throw new FileError('text must be a string');
   const t = target(registry, layer, id);
   const now = await read(t);
-  if (now === null && !(t.layer === 'general' || t.id === LOCAL_MAIN)) throw new FileError('no such config file', 404);
+  if (now === null && !creatable(t)) throw new FileError('no such config file', 404);
   if ((now === null ? null : sha(now)) !== (base ?? null)) {
     throw new FileError('this file was changed by someone else since you opened it; reload it, then repeat your change', 409);
   }

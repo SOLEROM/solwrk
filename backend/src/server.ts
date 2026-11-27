@@ -16,13 +16,21 @@ import { Auth, lanAddresses, loadOrCreateToken, WS_PROTOCOL } from './auth.js';
 import { Broker } from './broker.js';
 import { defaultPort, loadSettings } from './config.js';
 import { configCheck, configDoc, configSave, configTree } from './configdocs.js';
+import { modelsView } from './models.js';
+import { shortcutsInForce } from './shortcuts.js';
 import { helpDoc, helpPages } from './help.js';
 import { addWorkload, createWorkload, newWorkloadInfo } from './newworkload.js';
-import { boardView, FileError, FileObserver, flowView, listFiles, readFile } from './files.js';
+import { buildRoles } from '../../shared/src/roledefs.js';
+import { boardView, FileError, FileObserver, filesView, flowView, readFile } from './files.js';
 import { LifecycleError, runLifecycle, validateLifecycle } from './lifecycle.js';
+import { findInTerminal } from './find.js';
+import { NamedLayoutError, NamedLayouts } from './namedlayouts.js';
+import { logView, removeLog } from './outputlog.js';
 import { removeOther, spinShell } from './otherterminals.js';
 import { Registry } from './registry.js';
 import { saveSkill, skillDoc, skillViews, spinSkill, stopSkill } from './skills.js';
+import { searchState } from './statesearch.js';
+import { Busy, frontAdd, frontRemove, runTeam, teamLabel, teamVerb } from './team.js';
 
 export interface ServerOptions {
   port: number;
@@ -58,6 +66,7 @@ const fail = (reply: FastifyReply, status: number, error: string): Envelope<null
   return { ok: false, data: null, error };
 };
 const LAYOUT_ID = /^(user|auto|ws)\.[A-Za-z0-9_-]{1,40}$/; // ws.<workload>: the workspace of one workload
+const LAYOUT_WORKLOAD = /^[A-Za-z0-9_-]{1,40}$/; // as in LAYOUT_ID: it becomes part of a file name
 const LOOPBACK = '127.0.0.1'; // the default bind; --public binds every IPv4 interface
 
 export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
@@ -67,6 +76,7 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
   const staticDir = options.staticDir ?? join(repoRoot(), 'frontend', 'dist');
   const helpDir = options.helpDir ?? join(repoRoot(), 'help');
   const layoutsDir = join(stateDir(), 'layouts');
+  const named = new NamedLayouts(layoutsDir);
   const app = Fastify({ logger: false, bodyLimit: 512 * 1024 });
   const eventClients = new Set<WebSocket>();
   const broadcast = (event: ServerEvent): void => {
@@ -134,11 +144,25 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
     return workload;
   };
   app.get<{ Params: { id: string } }>('/api/workloads/:id/board', async (req) => ok(boardView(workloadOr404(req.params.id))));
+  app.get<{ Params: { id: string } }>('/api/workloads/:id/roles', async (req) => ok(buildRoles(workloadOr404(req.params.id), loadSettings())));
   app.get<{ Params: { id: string } }>('/api/workloads/:id/flow', async (req) => ok(await flowView(workloadOr404(req.params.id))));
   app.get<{ Params: { id: string; root: string } }>('/api/workloads/:id/files/:root', async (req) =>
-    ok(await listFiles(workloadOr404(req.params.id), req.params.root)));
+    ok(await filesView(workloadOr404(req.params.id), req.params.root)));
   app.get<{ Params: { id: string; root: string }; Querystring: { path?: string } }>('/api/workloads/:id/file/:root', async (req) =>
     ok(await readFile(workloadOr404(req.params.id), req.params.root, req.query.path)));
+  // A word or a phrase in every state folder of the workload; not the find in a terminal below.
+  app.get<{ Params: { id: string }; Querystring: { q?: unknown } }>('/api/workloads/:id/search', async (req) =>
+    ok(await searchState(workloadOr404(req.params.id), req.query.q)));
+
+  // The output log of a role (`output_log: true`): its newest bytes, and deleting it. Read from
+  // the state folder, so it answers also when the role is down.
+  app.get<{ Params: { id: string; role: string }; Querystring: { bytes?: unknown } }>('/api/workloads/:id/log/:role', async (req) =>
+    ok(logView(workloadOr404(req.params.id), req.params.role, req.query.bytes)));
+  app.post<{ Params: { id: string; role: string } }>('/api/workloads/:id/log/:role/remove', async (req) => {
+    const done = await removeLog(workloadOr404(req.params.id), req.params.role);
+    await registry.refreshNow();
+    return ok(done);
+  });
 
   // The menu of workloads: which one the cockpit showed last, and taking one off the list.
   // Both are kept in the state folder, so they outlive a restart of the service.
@@ -161,6 +185,9 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
   // "Other terminals": a new shell, and ending a session that is not a role.
   app.post('/api/terminals/new', async () => ok(await spinShell(registry)));
   app.post<{ Body: { terminalId?: unknown } | null }>('/api/terminals/remove', async (req) => ok(await removeOther(registry, req.body?.terminalId)));
+  // Find in a terminal's history: tmux searches, in the copy mode of the pane. No terminal text is returned.
+  app.post<{ Body: { terminalId?: unknown; query?: unknown; step?: unknown } | null }>('/api/terminals/find', async (req) =>
+    ok(await findInTerminal(registry, req.body?.terminalId, req.body?.step, req.body?.query)));
 
   app.get('/api/help/tree', async () => ok(await helpPages(helpDir)));
   app.get<{ Querystring: { path?: string } }>('/api/help/doc', async (req) => ok(await helpDoc(helpDir, req.query.path)));
@@ -169,6 +196,10 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
   type ConfigQuery = { layer?: string; id?: string };
   type ConfigBody = { layer?: unknown; id?: unknown; text?: unknown; sha?: unknown } | null;
   app.get('/api/settings', async () => ok(ui));
+  // The keyboard shortcuts in force. Read from the file each time: it is small, and a save or an edit by hand counts at once.
+  app.get('/api/shortcuts', async () => ok(await shortcutsInForce()));
+  // The models the forms offer: Claude Code's, and what the local model server lists right now.
+  app.get('/api/models', async () => ok(await modelsView()));
   app.get('/api/config/tree', async () => ok(await configTree(registry)));
   app.get<{ Querystring: ConfigQuery }>('/api/config/doc', async (req) => ok(await configDoc(registry, req.query.layer, req.query.id)));
   app.post<{ Body: ConfigBody }>('/api/config/check', async (req) =>
@@ -203,11 +234,35 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
     return ok(run);
   });
 
+  // One workload-level action per workload at a time: a second one is refused with 409.
+  const busy = new Busy();
   app.post('/api/lifecycle', async (req) => {
     const { verb, file, roles } = validateLifecycle(registry, req.body);
-    const result = await runLifecycle(verb, file, roles);
+    // Without roles the call means the default set or the whole workload: a team-wide action too.
+    const result = await (roles.length === 0 ? busy.run(file, `wrk ${verb}`, () => runLifecycle(verb, file, roles)) : runLifecycle(verb, file, roles));
     await registry.refresh();
     return ok(result);
+  });
+
+  // The whole team at once: start what is not running, or restart or stop what has a session.
+  // The runner does it role by role; each result is also sent on /ws/events as it arrives.
+  type WorkloadBody = { Params: { id: string }; Body: Record<string, unknown> | null };
+  app.post<WorkloadBody>('/api/workloads/:id/team', async (req) => {
+    const workload = workloadOr404(req.params.id);
+    const verb = teamVerb(req.body?.verb);
+    const result = await busy.run(workload.file, teamLabel(verb, workload.name), () => runTeam(verb, workload, broadcast));
+    await registry.refreshNow();
+    return ok(result);
+  });
+  // A front more or less on a worker role: the workload file is changed as by a save in the
+  // Config view, and the front's role is started after the write, or stopped before it.
+  app.post<WorkloadBody>('/api/workloads/:id/fronts', async (req) => {
+    const workload = workloadOr404(req.params.id);
+    return ok(await busy.run(workload.file, 'Add front', () => frontAdd(registry, workload, req.body ?? {})));
+  });
+  app.post<WorkloadBody>('/api/workloads/:id/fronts/remove', async (req) => {
+    const workload = workloadOr404(req.params.id);
+    return ok(await busy.run(workload.file, 'Remove front', () => frontRemove(registry, workload, req.body ?? {})));
   });
 
   app.get<{ Params: { id: string } }>('/api/layouts/:id', async (req, reply) => {
@@ -229,7 +284,25 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
     return ok(true);
   });
 
+  // The layouts saved under a name, several per workload. Names travel in the query or the
+  // body, never in the path: they are free text.
+  type NamedBody = { name?: unknown; layout?: unknown; overwrite?: unknown; from?: unknown; to?: unknown } | null;
+  const workloadOf = (id: string): string => {
+    if (!LAYOUT_WORKLOAD.test(id)) throw new NamedLayoutError('bad workload name', 400);
+    return id;
+  };
+  app.get<{ Params: { workload: string } }>('/api/named-layouts/:workload', async (req) => ok(await named.list(workloadOf(req.params.workload))));
+  app.get<{ Params: { workload: string }; Querystring: { name?: string } }>('/api/named-layouts/:workload/layout', async (req) =>
+    ok(await named.get(workloadOf(req.params.workload), req.query.name)));
+  app.put<{ Params: { workload: string }; Body: NamedBody }>('/api/named-layouts/:workload', async (req) =>
+    ok(await named.save(workloadOf(req.params.workload), req.body?.name, req.body?.layout, req.body?.overwrite === true)));
+  app.post<{ Params: { workload: string }; Body: NamedBody }>('/api/named-layouts/:workload/rename', async (req) =>
+    ok(await named.rename(workloadOf(req.params.workload), req.body?.from, req.body?.to)));
+  app.post<{ Params: { workload: string }; Body: NamedBody }>('/api/named-layouts/:workload/remove', async (req) =>
+    ok(await named.remove(workloadOf(req.params.workload), req.body?.name)));
+
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
+    if (err instanceof NamedLayoutError) return reply.send(fail(reply, err.status, err.message));
     if (err instanceof FileError) return reply.send(fail(reply, err.status, err.message));
     if (err instanceof LifecycleError) return reply.send(fail(reply, 400, err.message));
     const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;

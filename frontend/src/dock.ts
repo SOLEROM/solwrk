@@ -3,12 +3,18 @@
 import { createDockview, themeAbyss, type DockviewApi, type IContentRenderer, type SerializedDockview } from 'dockview';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { placeBack, readHidden, spotOf, type DockLayout, type HiddenPanel } from '../../shared/src/hidepanel.js';
+import type { LayoutSaveKind } from '../../shared/src/layouthint.js';
+import type { NamedLayoutInfo } from '../../shared/src/namedlayouts.js';
 import type { PresetLayout, RoleView, WorkloadView } from '../../shared/src/protocol.js';
+import { uptimeNote } from '../../shared/src/runstate.js';
 import { api } from './api.js';
 import { FlowPanel } from './Flow.js';
+import { RolesPanel } from './Roles.js';
+import { LogPanel } from './OutputLog.js';
 import { BoardPanel, FilesPanel } from './panels.js';
-import { store, toast, whenActiveGone } from './store.js';
-import { acquire, release } from './terminals.js';
+import { roleByTerminal, store, toast, whenActiveGone } from './store.js';
+import { acquire, release, whenHideAsked, whenLogAsked } from './terminals.js';
 
 let dock: DockviewApi | null = null;
 let restoring = false;
@@ -23,10 +29,42 @@ let shown: string | null = null;
 let loaded = false;
 let turn = 0;
 const workspaceKey = (workload: string | null): string => (workload ? `ws.${workload}` : AUTO);
+/** A change of the arrangement that no save has picked up yet. */
+let unsaved = false;
+/** Tell the bottom bar how a save ended, unless the dock moved on: another workspace, or a newer change. */
+function saved(kind: LayoutSaveKind, mine: number, error?: string, name?: string): void {
+  if (mine !== turn || unsaved) return;
+  const what = { kind, at: Date.now(), ...(name === undefined ? {} : { name }) };
+  store.setState({ layoutSave: error === undefined ? { state: 'saved', ...what } : { state: 'failed', ...what, error } });
+}
+/**
+ * The panels hidden from this workspace, each with the place it had. Hiding is not closing:
+ * the role stays marked in the tree and its panel comes back where it was. The list is
+ * stored with the layout, so it lasts over a reload and a change of workload.
+ */
+let hidden: HiddenPanel[] = [];
+function setHidden(next: HiddenPanel[]): void {
+  hidden = next;
+  const ids = next.map((h) => h.id);
+  const was = store.getState().hiddenPanels;
+  if (ids.length !== was.length || ids.some((id, i) => id !== was[i])) store.setState({ hiddenPanels: ids });
+}
+/** The arrangement as it is stored: Dockview's own layout, and the hidden panels with it. */
+const arrangement = (): object => ({ ...dock!.toJSON(), hidden });
+/** The arrangement changed: store it a moment after the last change. */
+function changed(): void {
+  unsaved = true;
+  if (store.getState().layoutSave.state !== 'pending') store.setState({ layoutSave: { state: 'pending' } });
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => void saveWorkspace(), 800);
+}
 function saveWorkspace(): Promise<unknown> {
   window.clearTimeout(saveTimer);
   if (!dock || !loaded) return Promise.resolve();
-  return api.put(`/api/layouts/${workspaceKey(shown)}`, dock.toJSON()).catch(() => undefined);
+  const mine = turn;
+  unsaved = false;
+  return api.put(`/api/layouts/${workspaceKey(shown)}`, arrangement())
+    .then(() => saved('auto', mine), (err: Error) => saved('auto', mine, err.message));
 }
 
 type Params = Record<string, string>;
@@ -71,19 +109,32 @@ export function mountDock(container: HTMLElement): void {
     createComponent: (options) => {
       if (options.name === 'board') return reactRenderer((p) => createElement(BoardPanel, { workload: p.workload }));
       if (options.name === 'flow') return reactRenderer((p) => createElement(FlowPanel, { workload: p.workload }));
+      if (options.name === 'roles') return reactRenderer((p) => createElement(RolesPanel, { workload: p.workload }));
       if (options.name === 'files') return reactRenderer((p) => createElement(FilesPanel, { workload: p.workload, root: p.root }));
+      if (options.name === 'log') return reactRenderer((p) => createElement(LogPanel, { workload: p.workload, role: p.role }));
       if (options.name === 'assist') return reactRenderer(() => createElement('div'));
       return terminalRenderer(options.id);
     },
   });
+  // A role's tab tells in its tooltip how long the role has been up, worked out when the mouse comes to it.
+  container.addEventListener('mouseover', (event) => {
+    const panel = dock?.panels.find((p) => p.view.tab.element.contains(event.target as Node));
+    const info = panel && roleByTerminal(panel.id);
+    if (panel && info) panel.view.tab.element.title = [info.role.id, uptimeNote(info.role, Date.now())].filter(Boolean).join('\n');
+  });
   const track = (): void => store.setState({ openPanels: dock!.panels.map((p) => p.id) });
-  dock.onDidAddPanel(track);
+  dock.onDidAddPanel((panel) => {
+    track();
+    // However it came back (a click, a preset), an open panel is not a hidden one.
+    if (!restoring && hidden.some((h) => h.id === panel.id)) setHidden(hidden.filter((h) => h.id !== panel.id));
+  });
+  whenHideAsked(hidePanel);
+  whenLogAsked((workload, role, beside) => openLog(workload, role, { ref: beside, direction: 'within' }));
   dock.onDidRemovePanel(track);
   dock.onDidActivePanelChange((event) => store.setState({ focusedPanel: event.panel?.id ?? null }));
   dock.onDidLayoutChange(() => {
     if (restoring || !loaded) return;
-    window.clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(() => void saveWorkspace(), 800);
+    changed();
   });
   whenActiveGone((next, was) => {
     if (was !== null) void switchWorkload(next);
@@ -101,9 +152,11 @@ function load(layout: SerializedDockview): boolean {
   try {
     dock.fromJSON(layout);
     dropAssistPanels();
+    setHidden(readHidden(layout).filter((h) => !dock!.getPanel(h.id))); // a saved layout brings its own hidden panels
     return true;
   } catch {
     dock.clear();
+    setHidden([]);
     return false;
   } finally {
     restoring = false;
@@ -120,6 +173,9 @@ async function showWorkspace(id: string | null, orLast = false): Promise<void> {
   const mine = ++turn;
   shown = id;
   loaded = false;
+  unsaved = false;
+  setHidden([]); // the other workspace's; this one's come with its layout
+  store.setState({ layoutSave: { state: 'none' } }); // nothing of this workspace was saved yet
   const empty = (): void => {
     restoring = true;
     try {
@@ -144,7 +200,8 @@ async function showWorkspace(id: string | null, orLast = false): Promise<void> {
   }
   if (mine !== turn) return; // another workload was chosen meanwhile
   loaded = true;
-  if (hasPanels(saved) && load(saved)) return;
+  // A workspace whose panels are all hidden is still an arrangement: it is not replaced by a preset.
+  if ((hasPanels(saved) || (saved !== null && readHidden(saved).length > 0)) && load(saved)) return;
   restoring = true;
   try {
     dock.clear();
@@ -197,11 +254,59 @@ function add(id: string, component: string, title: string, params: Params, place
     existing.api.setActive();
     return;
   }
+  const was = hidden.find((h) => h.id === id);
+  if (was) {
+    setHidden(hidden.filter((h) => h.id !== id));
+    if (showAgain(was, component, title, params)) return;
+  }
   const reference = place && dock.getPanel(place.ref) ? place : null;
   dock.addPanel({
     id, component, title, params,
     ...(reference ? { position: { referencePanel: reference.ref, direction: reference.direction } } : {}),
   });
+}
+
+/**
+ * Hide a panel: it leaves the layout as with close (a terminal only detaches), but its place
+ * is remembered and the tree marks it, so that showing it puts it back there.
+ */
+export function hidePanel(id: string): void {
+  const panel = dock?.getPanel(id);
+  if (!dock || !panel) return;
+  if (dock.hasMaximizedGroup()) dock.exitMaximizedGroup(); // the place is the one in the normal arrangement
+  const layout = dock.toJSON() as unknown as DockLayout;
+  const spot = spotOf(layout, id);
+  panel.api.close();
+  if (spot) setHidden([...hidden.filter((h) => h.id !== id), { id, panel: layout.panels[id], spot }]);
+  if (loaded) changed();
+}
+
+/** Show a hidden panel where it was. False when its old place cannot be found: the caller opens it as a new panel. */
+function showAgain(was: HiddenPanel, component: string, title: string, params: Params): boolean {
+  if (!dock) return false;
+  const now = dock.toJSON();
+  const place = placeBack(now as unknown as DockLayout, was);
+  if (place.kind === 'default') return false;
+  if (place.kind === 'tab') {
+    if (!dock.getGroup(place.group)) return false;
+    dock.addPanel({ id: was.id, component, title, params, position: { referenceGroup: place.group, index: place.index } });
+    return true;
+  }
+  // Its own cell is back only by building the arrangement again; terminals stay attached over it.
+  restoring = true;
+  let done = true;
+  try {
+    dock.fromJSON(place.layout as unknown as SerializedDockview);
+    dock.getPanel(was.id)?.api.setActive();
+  } catch {
+    done = false;
+    try { dock.fromJSON(now); } catch { dock.clear(); }
+  } finally {
+    restoring = false;
+    store.setState({ openPanels: dock.panels.map((p) => p.id) });
+  }
+  if (done && loaded) changed();
+  return done && dock.getPanel(was.id) !== undefined;
 }
 
 const boardId = (workload: string): string => `board:${workload}`;
@@ -212,8 +317,17 @@ export const openBoard = (workload: string, place: Place = null): void =>
   add(boardId(workload), 'board', `board · ${workload}`, { workload }, place);
 export const openFlow = (workload: string, place: Place = null): void =>
   add(`flow:${workload}`, 'flow', `flow · ${workload}`, { workload }, place);
-export const openFiles = (workload: string, root: string, place: Place = null): void =>
-  add(filesId(workload, root), 'files', `${root} · ${workload}`, { workload, root }, place);
+/** The roles of a workload as they are defined. */
+export const openRoles = (workload: string, place: Place = null): void =>
+  add(`roles:${workload}`, 'roles', `roles · ${workload}`, { workload }, place);
+/** A role's output log, read-only. From the role's own panel it opens as a tab beside it. */
+export const openLog = (workload: string, role: string, place: Place = null): void =>
+  add(`log:${workload}/${role}`, 'log', `log · ${role}`, { workload, role }, place);
+/** A state folder's panel. Opened without a place, it becomes a tab beside the workload's other folder panels. */
+export function openFiles(workload: string, root: string, place: Place = null): void {
+  const sibling = place ? undefined : dock?.panels.find((p) => p.id.startsWith(`files:${workload}/`) && p.id !== filesId(workload, root));
+  add(filesId(workload, root), 'files', `${root} · ${workload}`, { workload, root }, sibling ? { ref: sibling.id, direction: 'within' } : place);
+}
 
 /**
  * The assistant views (Skills, Config, Help). They are not dock panels: one at a time covers
@@ -234,6 +348,54 @@ function dropAssistPanels(): void {
   dock?.panels.filter((p) => p.id.startsWith('assist:')).forEach((p) => p.api.close());
 }
 export const closePanel = (id: string): void => dock?.getPanel(id)?.api.close();
+
+/** The panels in reading order: the groups left to right and top to bottom, the tabs of each in their order. */
+function panelsInOrder(): string[] {
+  if (!dock) return [];
+  const at = (el: HTMLElement): { top: number; left: number } => el.getBoundingClientRect();
+  return [...dock.groups]
+    .sort((a, b) => Math.round(at(a.element).left - at(b.element).left) || Math.round(at(a.element).top - at(b.element).top))
+    .flatMap((group) => group.panels.map((p) => p.id));
+}
+
+/** Put the keyboard focus into a panel that is open: a terminal gets its cursor. */
+export function focusPanel(id: string): void {
+  const panel = dock?.getPanel(id);
+  if (!panel) return;
+  panel.api.setActive();
+  if (panel.api.component === 'terminal') {
+    acquire(id).focus();
+    return;
+  }
+  // A board or a files panel has no cursor of its own: the focus goes to the panel, so that keys no longer reach the terminal it came from.
+  const content = panel.view.content.element;
+  content.tabIndex = -1;
+  content.focus({ preventScroll: true });
+}
+
+/** Move the focus to the next panel (`by` 1) or the one before (-1), around the end. False when no panel is open. */
+export function cyclePanel(by: 1 | -1): boolean {
+  const ids = panelsInOrder();
+  if (!dock || ids.length === 0) return false;
+  const now = ids.indexOf(dock.activePanel?.id ?? '');
+  focusPanel(ids[now === -1 ? (by === 1 ? 0 : ids.length - 1) : (now + by + ids.length) % ids.length]);
+  return true;
+}
+
+/** The id of the panel that has the focus in the dock, if one is open. */
+export const activePanelId = (): string | null => dock?.activePanel?.id ?? null;
+
+/** Put every hidden panel of this workspace back where it was. Returns how many there were. */
+export function showAllHidden(): number {
+  const all = [...hidden];
+  for (const was of all) {
+    const role = roleByTerminal(was.id);
+    const title = role?.role.id ?? (was.panel as { title?: string } | undefined)?.title ?? was.id;
+    const view = was.panel as { contentComponent?: string; params?: Params } | undefined;
+    add(was.id, view?.contentComponent ?? 'terminal', title, view?.params ?? {}, null);
+  }
+  return all.length;
+}
 export function toggleMaximize(id: string): void {
   const panel = dock?.getPanel(id);
   if (!dock || !panel) return;
@@ -261,6 +423,7 @@ const tab = (role: RoleView): { id: string; title: string } => ({ id: role.termi
 export function applyPreset(workload: WorkloadView, layout: PresetLayout): void {
   if (!dock) return;
   restoring = true;
+  setHidden([]); // a preset is a new arrangement: the places of hidden panels are gone with the old one
   try {
     dock.clear();
     const live = workload.roles.filter((r) => r.runtime !== 'missing');
@@ -311,18 +474,46 @@ export function applyPreset(workload: WorkloadView, layout: PresetLayout): void 
   }
 }
 
-export function saveLayout(workload: string): void {
-  if (!dock) return;
-  api.put(`/api/layouts/user.${workload}`, dock.toJSON())
-    .then(() => toast(`Layout saved for ${workload}`))
-    .catch((err: Error) => toast(`Could not save the layout: ${err.message}`, true));
+const DEFAULT_PRESETS: { name: string; layout: PresetLayout }[] = [
+  { name: 'Manager focus', layout: 'mgr-wide' }, { name: 'Worker grid', layout: 'grid' },
+  { name: 'All', layout: 'all' }, { name: 'Knowledge', layout: 'knowledge' },
+];
+/** The built-in layouts on the bottom bar: the workload file's own `presets`, else the four standard ones. */
+export const presetsOf = (workload: WorkloadView | undefined): { name: string; layout: PresetLayout }[] =>
+  (workload && workload.presets.length > 0 ? workload.presets : DEFAULT_PRESETS);
+
+const namedUrl = (workload: string): string => `/api/named-layouts/${encodeURIComponent(workload)}`;
+
+/**
+ * Store the arrangement as it is now, hidden panels and all, under a name of the user's.
+ * A name that exists is refused by the backend unless `overwrite` is set. Rejects with the reason.
+ */
+export async function saveNamed(workload: string, name: string, overwrite: boolean): Promise<void> {
+  if (!dock || !loaded || shown !== workload) throw new Error(`The panels of ${workload} are not the ones shown.`);
+  const mine = turn;
+  try {
+    const items = await api.put<NamedLayoutInfo[]>(namedUrl(workload), { name, layout: arrangement(), overwrite });
+    store.setState({ namedLayouts: { workload, items, error: null } });
+    saved('named', mine, undefined, name);
+  } catch (err) {
+    saved('named', mine, (err as Error).message, name);
+    throw err;
+  }
 }
 
-export function loadLayout(workload: string): void {
-  api.get<SerializedDockview | null>(`/api/layouts/user.${workload}`)
-    .then((saved) => {
-      if (!saved) toast(`No saved layout for ${workload} yet`);
-      else if (!load(saved)) toast('The saved layout could not be restored', true);
-    })
-    .catch((err: Error) => toast(err.message, true));
+/**
+ * Bring a named layout back: its panels, and its hidden panels as hidden. If it cannot be
+ * restored, the arrangement from before stays. Rejects with the reason.
+ */
+export async function applyNamed(workload: string, name: string): Promise<void> {
+  const mine = turn;
+  const layout = await api.get<SerializedDockview>(`${namedUrl(workload)}/layout?name=${encodeURIComponent(name)}`);
+  if (!dock || !loaded || mine !== turn || shown !== workload) return; // another workload was chosen meanwhile
+  if (dock.hasMaximizedGroup()) dock.exitMaximizedGroup();
+  const before = arrangement() as SerializedDockview;
+  if (!load(layout)) {
+    load(before);
+    throw new Error(`The layout "${name}" could not be restored. The panels stay as they were.`);
+  }
+  void saveWorkspace(); // the workspace is now this arrangement
 }

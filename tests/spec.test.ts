@@ -33,6 +33,20 @@ describe('workload spec', () => {
     expect(launchArgv(w, w.roles.find((r) => r.id === 'sh')!, { SHELL: '/bin/sh' })).toEqual(['/bin/sh', '-lc', 'PATH="${WRK_BIN:+$WRK_BIN:}$PATH"; export PATH; exec sh']);
   });
 
+  it('adds the activity hooks to a Claude role only when the workload asks for them', () => {
+    const w = parse(TEAM.replace('root: .', 'root: .\nactivity_hooks: true'));
+    expect(parse(TEAM).activityHooks).toBe(false);
+    expect(w.activityHooks).toBe(true);
+    const argv = launchArgv(w, w.roles.find((r) => r.id === 'ask')!, {});
+    expect(argv).toHaveLength(12);
+    expect(argv[10]).toBe('--settings');
+    const settings = JSON.parse(argv[11]);
+    expect(Object.keys(settings)).toEqual(['hooks']); // nothing but hooks: permissions and tools stay as the role says
+    expect(settings.hooks.UserPromptSubmit[0].hooks[0].command).toMatch(/runner\/activity-hook\.sh' prompt$/);
+    expect(launchArgv(w, w.roles.find((r) => r.id === 'sh')!, { SHELL: '/bin/sh' })).toHaveLength(3);
+    expect(() => parse('name: x\nactivity_hooks: maybe\nroles: [{id: a, kind: shell}]\n')).toThrow(/:2: activity_hooks must be true or false/);
+  });
+
   it('names the file and line of a mistake', () => {
     expect(() => parse('name: x\nroles:\n  - id: a\n    kind: robot\n')).toThrow(/workload\.yaml:4: roles\[0\]\.kind must be one of: claude, shell/);
     expect(() => parse('name: x\nrolez: []\n')).toThrow(/:2: rolez is not a known key/);

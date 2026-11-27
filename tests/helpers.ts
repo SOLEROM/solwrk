@@ -17,6 +17,8 @@ export function isolate(tag: string): { dir: string; socket: string } {
   process.env.SOLWRK_GENERAL_CONFIG = join(dir, 'general', 'solwrk.yaml');
   process.env.SOLWRK_CLAUDE = join(REPO, 'tests', 'fake-claude.sh');
   process.env.SHELL = '/bin/sh';
+  // A developer's own provider settings must not reach the fake Claude, nor decide a test.
+  for (const key of Object.keys(process.env)) if (/^(ANTHROPIC_|CLAUDE_CODE_USE_)/.test(key)) delete process.env[key];
   delete process.env.WRK_FILE;
   delete process.env.TMUX;
   return { dir, socket };
@@ -70,7 +72,10 @@ export function killServer(socket: string): void {
 }
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-export async function until(check: () => boolean | Promise<boolean>, ms = 8000): Promise<void> {
+// The default wait is long on purpose. Where the repository is on NFS, a process that starts
+// while many others open the same files can sit in the kernel for 5 or 10 seconds (measured:
+// 24 starts of the CLI at once, slowest 11 s), and every test file starts panes in parallel.
+export async function until(check: () => boolean | Promise<boolean>, ms = 25_000): Promise<void> {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     if (await check()) return;

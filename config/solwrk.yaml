@@ -14,6 +14,14 @@ workloads: []
 # this in its local file, for example `workloads_dir: ~/teams`.
 # workloads_dir: workloads
 
+# Where the Claude roles find their model: `claude` (Claude Code's own models) or `local`
+# (the local model server, which Claude Code then talks to). A workload file can say
+# otherwise with `defaults.model_source`. A host that runs its teams on local models sets
+# this in its local file, with the model a role gets when it names none.
+# model_source: claude
+# local_model_url: http://127.0.0.1:11434
+# local_model: qwen3.5:9b
+
 # How often the cockpit asks tmux which roles are running, in milliseconds.
 poll_ms: 2000
 

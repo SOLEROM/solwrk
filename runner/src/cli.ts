@@ -1,16 +1,22 @@
 #!/usr/bin/env node
 // wrk — the solWrk runner. Reads one workload.yaml and keeps its team of terminals in tmux.
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { ACTIVITY_ENV, activityFile, activityLine } from '../../shared/src/activity.js';
 import { appendRow, checkRow, foldFile, formatTable, nextTask, rowFromPairs } from '../../shared/src/board.js';
 import { hiddenWorkloadFiles, hideWorkloadFile, knownWorkloadFiles, rememberWorkloadFile } from '../../shared/src/known.js';
-import { tmuxConfFile, tmuxSocket } from '../../shared/src/paths.js';
+import { outputLogFile, outputLogRoot, sizeText } from '../../shared/src/outputlog.js';
+import { ensureDir, tmuxConfFile, tmuxSocket } from '../../shared/src/paths.js';
+import { uptimeNote } from '../../shared/src/runstate.js';
 import { listSkillIds, loadSkill, savedSkillValues, SkillError, skillLaunch, skillSession, skillValues } from '../../shared/src/skills.js';
-import { launchArgv, loadWorkload, SpecError, type Workload } from '../../shared/src/spec.js';
+import { loadSettings } from '../../shared/src/appconfig.js';
+import { chooseModel, LOCAL_UNSET, ModelError } from '../../shared/src/models.js';
+import { launchArgv, loadWorkload, SpecError, type RoleSpec, type Workload } from '../../shared/src/spec.js';
+import { teamTargets } from '../../shared/src/team.js';
 import { newWorkloadDir } from '../../backend/src/config.js';
 import { skillDown, skillUp } from './skillops.js';
-import { down, findRoles, restart, roleStates, up, type RoleResult } from './ops.js';
+import { deleteLogs, down, findRoles, logStates, restart, roleStates, up, type RoleResult } from './ops.js';
 
 const HELP = `wrk — run a standing team of agents and shells from one workload.yaml
 
@@ -18,11 +24,16 @@ const HELP = `wrk — run a standing team of agents and shells from one workload
   wrk up      [workload] [roles…]      start missing roles (the default set if none named)
   wrk down    [workload] [roles…]      stop the named roles, or the whole workload
   wrk restart [workload] roles…        respawn roles in place
+  wrk up|restart|down [workload] --all the whole team: start every role that is not running,
+                                       respawn or stop every role that has a session
   wrk attach  [workload] role          attach this terminal to a role (detach: Ctrl-b d)
   wrk status  [workload]               the folded board, and each role: up / exited / missing
   wrk task ID key=value …              append a row to the board ledger
   wrk next [front]                     the top open, dependency-clear task
   wrk fold                             the folded board as JSON
+  wrk task|next|fold --workload W …    the same on workload W (a file or a name), from any folder
+  wrk logs    [workload] [roles…]      the output logs of the roles: file, size, written now or not
+  wrk logs    [workload] --delete [roles…]   delete those logs (all of the workload if no role is named)
   wrk check   [workload]               validate a workload file and print what it expands to
   wrk forget  [workload]               take a workload off the menu (the file stays)
   wrk add     FILE                     put a workload file on the menu without starting it
@@ -31,7 +42,8 @@ const HELP = `wrk — run a standing team of agents and shells from one workload
   wrk skill NAME --stop                end that session
 
 [workload] is a path to a workload file or the name of a known workload. Without it, wrk
-uses $WRK_FILE (set inside every pane) or the workload.yaml found from this directory up.`;
+uses $WRK_FILE (set inside every pane) or the workload.yaml found from this directory up.
+task, next and fold take it as --workload W (or --workload=W) only, anywhere after the command.`;
 
 class UsageError extends Error {}
 
@@ -62,21 +74,27 @@ function findDown(start: string, depth = 4, found: string[] = []): string[] {
 const isFileArg = (arg: string): boolean =>
   /\.ya?ml$/.test(arg) || ((arg.includes('/') || isAbsolute(arg)) && existsSync(arg));
 
-/** Pick the workload for a command, and return the arguments that remain. */
-function pick(args: string[]): { workload: Workload; rest: string[] } {
-  const first = args[0];
-  if (first !== undefined && isFileArg(first)) return { workload: loadWorkload(resolve(first)), rest: args.slice(1) };
-  const local = process.env.WRK_FILE || findUp(process.cwd());
-  if (first !== undefined) {
-    for (const file of new Set([...(local ? [local] : []), ...knownWorkloadFiles()])) {
-      try {
-        const workload = loadWorkload(file);
-        if (workload.name === first) return { workload, rest: args.slice(1) };
-      } catch {
-        /* a broken known file must not block the others */
-      }
+const localFile = (): string | null => process.env.WRK_FILE || findUp(process.cwd());
+
+/** The workload that `arg` names: a workload file, or a name looked up locally and in the known list. */
+function named(arg: string, local: string | null): Workload | null {
+  if (isFileArg(arg)) return loadWorkload(resolve(arg));
+  for (const file of new Set([...(local ? [local] : []), ...knownWorkloadFiles()])) {
+    try {
+      const workload = loadWorkload(file);
+      if (workload.name === arg) return workload;
+    } catch {
+      /* a broken known file must not block the others */
     }
   }
+  return null;
+}
+
+/** Pick the workload for a command, and return the arguments that remain. */
+function pick(args: string[]): { workload: Workload; rest: string[] } {
+  const local = localFile();
+  const first = args[0] === undefined ? null : named(args[0], local);
+  if (first) return { workload: first, rest: args.slice(1) };
   if (local) return { workload: loadWorkload(local), rest: args };
   const known = knownWorkloadFiles();
   if (known.length === 1) return { workload: loadWorkload(known[0]), rest: args };
@@ -85,9 +103,63 @@ function pick(args: string[]): { workload: Workload; rest: string[] } {
   );
 }
 
+/**
+ * The workload of a board command (task, next, fold), and the arguments that remain. These
+ * commands have no positional [workload]: `--workload W` or `--workload=W`, anywhere among
+ * the arguments, names it as [workload] does elsewhere and wins over $WRK_FILE and the folder.
+ */
+function pickBoard(args: string[]): { workload: Workload; rest: string[] } {
+  const rest: string[] = [];
+  let target: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg !== '--workload' && !arg.startsWith('--workload=')) rest.push(arg);
+    else if ((target = arg === '--workload' ? args[++i] : arg.slice('--workload='.length)) === undefined || target === '') {
+      throw new UsageError('--workload needs a value: a workload file or the name of a known workload');
+    }
+  }
+  if (target === undefined) return { workload: pick([]).workload, rest };
+  const workload = named(target, localFile());
+  if (!workload) throw new UsageError(`no workload "${target}": --workload takes a workload file or the name of a known workload (\`wrk ls\`)`);
+  return { workload, rest };
+}
+
 function report(results: RoleResult[]): number {
   for (const r of results) console.log(`  ${r.role.padEnd(18)} ${r.action}${r.detail ? ` — ${r.detail}` : ''}`);
   return results.every((r) => r.ok) ? 0 : 1;
+}
+
+/** Take `--all` and `--json` out of the arguments of up, down and restart. A role id never begins with "-". */
+function lifeFlags(args: string[]): { all: boolean; json: boolean; args: string[] } {
+  const flags = ['--all', '--json'];
+  return { all: args.includes('--all'), json: args.includes('--json'), args: args.filter((a) => !flags.includes(a)) };
+}
+
+/** The roles `--all` means for this verb: those the action would change (see teamTargets). */
+async function teamRoles(verb: 'up' | 'down' | 'restart', workload: Workload, named: string[]): Promise<RoleSpec[]> {
+  if (named.length > 0) throw new UsageError(`${verb} takes --all or role names, not both`);
+  return teamTargets(verb, (await roleStates(workload)).map((s) => ({ id: s.role.id, runtime: s.runtime, role: s.role }))).map((s) => s.role);
+}
+
+/**
+ * Run a lifecycle operation and report it. With `--json` (the cockpit's team-wide actions)
+ * the roles are done one at a time and each result is printed as it is known: first
+ * `{"total":N}`, then one JSON line per role.
+ */
+async function life(op: typeof up, workload: Workload, roles: RoleSpec[], json: boolean, none: string): Promise<number> {
+  if (!json) {
+    console.log(`workload ${workload.name}:`);
+    if (roles.length === 0 && none) console.log(`  ${none}`);
+    return report(await op(workload, roles));
+  }
+  console.log(JSON.stringify({ total: roles.length }));
+  let code = 0;
+  for (const role of roles) {
+    const [result] = await op(workload, [role]);
+    console.log(JSON.stringify(result));
+    if (!result.ok) code = 1;
+  }
+  return code;
 }
 
 function which(cmd: string): string | null {
@@ -108,7 +180,39 @@ function which(cmd: string): string | null {
 /** Become the role's real command (the pane's process), or run it and pass its status on. */
 function launch(workload: Workload, roleId: string): never {
   const role = findRoles(workload, [roleId])[0];
-  return become(launchArgv(workload, role), workload.root, `role ${role.id}`);
+  if (role.kind !== 'claude') return become(launchArgv(workload, role), workload.root, `role ${role.id}`);
+  let choice;
+  try {
+    choice = chooseModel(workload.modelSource, role.model, loadSettings());
+  } catch (err) {
+    if (!(err instanceof ModelError)) throw err;
+    console.error(`wrk launch: role ${role.id} ${err.message}.`);
+    process.exit(2);
+  }
+  prepareActivity(workload, role.id);
+  // A local model: Claude Code is pointed at the local server through its environment, and
+  // nothing inherited may point it elsewhere.
+  if (choice.source === 'local') for (const key of LOCAL_UNSET) delete process.env[key];
+  Object.assign(process.env, choice.env);
+  return become(launchArgv(workload, role, process.env, choice.model), workload.root, `role ${role.id}`);
+}
+
+/**
+ * Hooks on: start the role's activity file afresh and tell the hook script where it is.
+ * Hooks off: remove a file left by an earlier launch, so that nobody reads a stale state.
+ * A failure here must not keep the role from starting: activity then stays output-based.
+ */
+function prepareActivity(workload: Workload, roleId: string): void {
+  const file = activityFile(workload.name, roleId);
+  delete process.env[ACTIVITY_ENV];
+  try {
+    if (!workload.activityHooks) return rmSync(file, { force: true });
+    ensureDir(dirname(file));
+    writeFileSync(file, activityLine('start'), { mode: 0o600 });
+    process.env[ACTIVITY_ENV] = file;
+  } catch (err) {
+    console.error(`wrk launch: activity hooks are off for ${roleId}: ${(err as Error).message}`);
+  }
 }
 
 /** The pane of a skill: read the values the starter put in the environment, then become Claude. */
@@ -169,8 +273,10 @@ async function status(workload: Workload): Promise<number> {
     if (fold.rows.length > 0) console.log(formatTable(fold.rows, workload.board.columns));
   }
   console.log(`\nroles (tmux socket "${tmuxSocket()}"):`);
+  const now = Date.now();
   for (const s of await roleStates(workload)) {
-    console.log(`  ${s.role.id.padEnd(18)} ${s.runtime.padEnd(8)} ${s.role.kind}${s.role.kind === 'claude' ? `  --name ${s.role.name}` : ''}`);
+    const since = uptimeNote(s, now);
+    console.log(`  ${s.role.id.padEnd(18)} ${s.runtime.padEnd(8)} ${s.role.kind}${s.role.kind === 'claude' ? `  --name ${s.role.name}` : ''}${since && `  (${since})`}${s.logging ? '  [output logged]' : ''}`);
   }
   return 0;
 }
@@ -202,24 +308,44 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'up': {
-      const { workload, rest } = pick(args);
-      const roles = rest.length ? findRoles(workload, rest) : workload.roles.filter((r) => r.defaultUp);
+      const flags = lifeFlags(args);
+      const { workload, rest } = pick(flags.args);
+      const roles = flags.all ? await teamRoles('up', workload, rest) : rest.length ? findRoles(workload, rest) : workload.roles.filter((r) => r.defaultUp);
       rememberWorkloadFile(workload.file);
-      console.log(`workload ${workload.name}:`);
-      const code = report(await up(workload, roles));
+      const code = await life(up, workload, roles, flags.json, flags.all ? 'nothing to start: every role is up' : '');
+      if (flags.json) return code;
+      if (workload.outputLog) console.log(`output log: ON. Everything these roles print is kept in ${join(outputLogRoot(), workload.name)} (wrk logs ${workload.name})`);
       console.log(`attach: wrk attach ${workload.name} <role>   ·   cockpit: run.sh in the solwrk folder`);
       return code;
     }
     case 'down': {
-      const { workload, rest } = pick(args);
-      console.log(`workload ${workload.name}:`);
-      return report(await down(workload, rest.length ? findRoles(workload, rest) : workload.roles));
+      const flags = lifeFlags(args);
+      const { workload, rest } = pick(flags.args);
+      const roles = flags.all ? await teamRoles('down', workload, rest) : rest.length ? findRoles(workload, rest) : workload.roles;
+      return life(down, workload, roles, flags.json, flags.all ? 'nothing to stop: no role has a session' : '');
     }
     case 'restart': {
+      const flags = lifeFlags(args);
+      const { workload, rest } = pick(flags.args);
+      if (rest.length === 0 && !flags.all) throw new UsageError('restart needs at least one role, or --all');
+      const roles = flags.all ? await teamRoles('restart', workload, rest) : findRoles(workload, rest);
+      return life(restart, workload, roles, flags.json, flags.all ? 'nothing to restart: no role has a session' : '');
+    }
+    case 'logs': {
       const { workload, rest } = pick(args);
-      if (rest.length === 0) throw new UsageError('restart needs at least one role');
-      console.log(`workload ${workload.name}:`);
-      return report(await restart(workload, findRoles(workload, rest)));
+      const remove = rest.includes('--delete');
+      const names = rest.filter((a) => a !== '--delete');
+      const unknown = names.find((a) => a.startsWith('-'));
+      if (unknown) throw new UsageError(`unknown option "${unknown}" (usage: wrk logs [workload] [--delete] [roles…])`);
+      const roles = names.length ? findRoles(workload, names) : workload.roles;
+      const limit = workload.outputLog ? `on, at most ${sizeText(workload.outputLog.maxKb * 1024)} per role` : 'off (output_log is not set in the workload file)';
+      console.log(`workload ${workload.name}: output log ${limit}`);
+      if (remove) return report(await deleteLogs(workload, roles));
+      for (const s of (await logStates(workload)).filter((one) => roles.includes(one.role))) {
+        const what = s.size === null ? 'no log' : `${sizeText(s.size).padStart(9)}  ${outputLogFile(workload.name, s.role.id)}`;
+        console.log(`  ${s.role.id.padEnd(18)} ${what}${s.logging ? '  (being written)' : ''}`);
+      }
+      return 0;
     }
     case 'attach': {
       const { workload, rest } = pick(args);
@@ -237,7 +363,7 @@ async function main(argv: string[]): Promise<number> {
       return status(pick(args).workload);
     case 'check': {
       const { workload } = pick(args);
-      console.log(`ok: ${workload.file}\n  name ${workload.name}, root ${workload.root}`);
+      console.log(`ok: ${workload.file}\n  name ${workload.name}, root ${workload.root}${workload.activityHooks ? ', activity hooks on' : ''}${workload.outputLog ? `, output log on (at most ${workload.outputLog.maxKb} kB per role)` : ''}`);
       for (const r of workload.roles) {
         console.log(`  ${r.id.padEnd(18)} ${r.kind.padEnd(6)} ${r.kind === 'claude' ? `--name ${r.name} [${r.tools.join(' ')}]` : r.command ?? '(login shell)'}${r.defaultUp ? '' : '  (not in the default set)'}`);
       }
@@ -251,9 +377,10 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'task': {
-      const [id, ...pairs] = args;
+      const picked = pickBoard(args);
+      const [id, ...pairs] = picked.rest;
       if (!id || id.includes('=')) throw new UsageError('usage: wrk task ID key=value …');
-      const workload = pick([]).workload;
+      const workload = picked.workload;
       const board = needBoard(workload);
       const row = rowFromPairs(id, pairs);
       const { errors, warnings } = checkRow(row, board);
@@ -266,14 +393,14 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'next': {
-      const workload = pick([]).workload;
+      const { workload, rest } = pickBoard(args);
       const board = needBoard(workload);
-      const row = nextTask(foldFile(board.file).rows, board.frontField, args[0] ?? '');
+      const row = nextTask(foldFile(board.file).rows, board.frontField, rest[0] ?? '');
       if (row) console.log([row.id, row[board.frontField] ?? '-', row.title ?? ''].join('\t'));
       return 0;
     }
     case 'fold': {
-      const workload = pick([]).workload;
+      const { workload } = pickBoard(args);
       console.log(JSON.stringify(foldFile(needBoard(workload).file).rows, null, 2));
       return 0;
     }

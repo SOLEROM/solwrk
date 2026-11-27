@@ -12,6 +12,10 @@ frontend/dist/
 coverage/
 .vitest/
 *.lcov
+# Playwright (npm run test:e2e): traces and screenshots of failed tests, reports
+tests/e2e/test-results/
+playwright-report/
+blob-report/
 
 # --- runtime state ---
 # a workload's var/ is scratch space; keep the folder, not its contents
@@ -49,3 +53,4 @@ __pycache__/
 
 # --- Claude Code local settings ---
 .claude/settings.local.json
+.gstack/

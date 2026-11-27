@@ -8,7 +8,7 @@ change each one as a form or as text.
 | Layer | File | What it is for |
 |-------|------|----------------|
 | **General** | `config/solwrk.yaml` in the solWrk folder | App settings that are the same on every host. The file is kept in git with solWrk. |
-| **Local** | `~/.config/solwrk/config.yaml` | App settings of this host only. Other YAML files in that folder are listed too. |
+| **Local** | `~/.config/solwrk/config.yaml` | App settings of this host only. **Keyboard shortcuts** (`shortcuts.yaml`) is in this layer as well. Other YAML files in that folder are listed too. |
 | **Workloads** | each `workload.yaml` | One team: its roles, board, state folders and layouts. |
 
 General and Local use the same keys. For a number, the local value replaces the general
@@ -31,13 +31,53 @@ text, so you can change between them at any time.
 
 A list field takes one entry per line.
 
+A **model** field is a list of the models you can choose. Which models it offers depends
+on the **model source**:
+
+1. In the app settings (**Models**), choose the source for every workload: **Claude
+   Code** or **Local model**. For the local source, the same group has the address of
+   the local model server and the default local model.
+2. In a workload file, **Defaults > Model source** can choose another source for that
+   workload. Not set, the app setting applies; the field shows which one that is.
+3. In **Defaults > Model** and in the **Model** field of each role, choose a model of
+   that source. For the local source the list is what the server lists at that moment,
+   with the size of each model. **Other…** lets you type a name that is not in the list.
+
+If the local server does not answer, the form says so below the field, and a name can
+still be typed. A model that is set but is not among the local server's models gets a
+note. The details are in [Models](../reference/configuration.md#models).
+
 A form change keeps the comments and the order of the keys. It may change the layout of
 the file in small ways: a comment that follows a value on the same line can move to the
 next line, and spaces inside `[ ]` and `{ }` can change. An edit in the YAML view is
 saved exactly as you typed it.
 
-A local YAML file other than `config.yaml` has no form. solWrk does not read such a file;
-it is shown so that you can keep host settings of your own beside the app's.
+A local YAML file other than `config.yaml` and `shortcuts.yaml` has no form. solWrk does
+not read such a file; it is shown so that you can keep host settings of your own beside
+the app's.
+
+## Keyboard shortcuts
+
+**Keyboard shortcuts** in the Local group is the page that changes the cockpit's
+shortcuts. Its form lists every command, in groups, with the combos it has now.
+
+- **Record** (or **Record new**) waits for you to press a combo and gives it to the
+  command in place of what it had. **Add another** keeps what it had; a command can have
+  three. Esc cancels.
+- **×** removes one combo, **Clear** all of a command's. **Reset** gives a command its
+  default again; **Reset all** does so for every command.
+- A command that differs from its default has a blue bar and the mark **changed**.
+- The moment you press a combo it is checked. If another command has it, the page names
+  that command and offers **Move it here**. A combo that cannot work is refused with the
+  reason: a key without Ctrl, Alt or Super, or one the browser keeps. A combo that works
+  at a price is accepted and the price stays written under it.
+- The box at the top filters the list by a command's name or by a combo.
+
+The form edits `shortcuts.yaml` like the other forms edit their files: the YAML view
+shows the same text, the backend checks it again, and nothing is in force until **Save**.
+After a save the new shortcuts hold at once, without a reload, in every browser.
+[Keyboard shortcuts](shortcuts.md) explains the defaults and the rules;
+[Configuration](../reference/configuration.md) has the file's format.
 
 ## Checking and saving
 
@@ -53,14 +93,15 @@ loads.
   page.
 - If the file was changed on disk after you opened it, the save is refused. Use
   **Discard changes** to load the new version, then repeat your change.
-- A local `config.yaml` that does not exist yet is created by **Create**, readable by
-  you only.
+- A local `config.yaml` or `shortcuts.yaml` that does not exist yet is created by
+  **Create**, readable by you only.
 
 ## When a change takes effect
 
 | What you saved | When it is in force |
 |----------------|---------------------|
 | General or Local settings | At once. The cockpit is not restarted. The two terminal settings apply to panels opened after the change. |
+| The keyboard shortcuts | At once, in this browser. Another browser that has the cockpit open gets them when its page is loaded again. |
 | A workload file | The menu shows the new roles at once. A role that is running keeps the settings it was started with: restart it to apply the change. |
 
 Do not change a workload's `name` while its roles run. The tmux sessions carry the old

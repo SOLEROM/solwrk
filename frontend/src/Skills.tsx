@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Runtime, SkillDoc, SkillParam, SkillRun, SkillValue, SkillValues, SkillView } from '../../shared/src/protocol.js';
 import { api } from './api.js';
-import { openTerminal } from './dock.js';
+import { openSkillTerminal } from './skillstart.js';
 import { renderMarkdown } from './markdown.js';
 import { toast, useStore } from './store.js';
 
@@ -135,7 +135,7 @@ export function SkillsPanel(): React.ReactElement {
   const html = useMemo(() => (doc ? renderMarkdown(doc.text) : ''), [doc]);
   const dirty = doc !== null && !same(values, doc.values);
   const runtime = doc ? runtimeOf(doc) : 'missing';
-  const open = (): void => { if (doc) openTerminal(doc.terminalId, `skill · ${doc.id}`); };
+  const open = (): void => { if (doc) openSkillTerminal(doc.id, doc.terminalId); };
 
   const save = (): void => {
     if (!doc || busy) return;
@@ -158,7 +158,7 @@ export function SkillsPanel(): React.ReactElement {
       (run) => {
         if (run.code !== 0) return toast(`The skill did not start:\n${run.output}`, true);
         if (run.output.includes('already running')) toast(`${doc.id} was running already. It keeps the values it was started with.`);
-        openTerminal(run.terminalId, `skill · ${doc.id}`);
+        openSkillTerminal(doc.id, run.terminalId);
       },
       (e: Error) => toast(`The skill did not start: ${e.message}`, true),
     ).finally(() => setBusy(false));

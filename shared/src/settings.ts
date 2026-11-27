@@ -4,7 +4,8 @@
 //   general  config/solwrk.yaml in the solWrk folder   (kept in git, the same on every host)
 //   local    ~/.config/solwrk/config.yaml              (this host only; wins over general)
 //
-// A number in the local layer replaces the general one. Lists are joined.
+// A number, a choice or a text in the local layer replaces the general one. Lists are joined.
+import { LOCAL_URL_DEFAULT, LOCAL_URL_PATTERN, MODEL_NAME_PATTERN, MODEL_SOURCES, SOURCE_LABELS, type ModelSource } from './models.js';
 
 export interface AppSettings {
   workloads: string[];
@@ -17,6 +18,12 @@ export interface AppSettings {
   active_within_s: number;
   terminal_font_size: number;
   terminal_scrollback: number;
+  /** Where Claude roles find their model, for a workload that does not say. */
+  model_source: ModelSource;
+  /** The local model server (Ollama). */
+  local_model_url: string;
+  /** The local model of a role that names none. Empty: such a role does not start. */
+  local_model: string;
 }
 export type SettingKey = keyof AppSettings;
 
@@ -24,9 +31,12 @@ interface FieldBase { key: SettingKey; group: string; label: string; desc: strin
 export interface IntField extends FieldBase { type: 'int'; def: number; min: number; max: number; unit: string }
 export interface ListField extends FieldBase { type: 'list'; pattern: string; item: string; example: string }
 export interface PathField extends FieldBase { type: 'path'; example: string }
-export type SettingField = IntField | ListField | PathField;
+export interface ChoiceField extends FieldBase { type: 'choice'; def: string; options: readonly string[]; labels: Record<string, string> }
+/** One line of text. `pick` says the form offers a list for it; any value that fits `pattern` is accepted. */
+export interface TextField extends FieldBase { type: 'text'; def: string; pattern: string; item: string; example: string; pick?: 'local-model' }
+export type SettingField = IntField | ListField | PathField | ChoiceField | TextField;
 
-export const SETTING_GROUPS = ['Workloads', 'Cockpit', 'Terminal panels', 'Network'] as const;
+export const SETTING_GROUPS = ['Workloads', 'Models', 'Cockpit', 'Terminal panels', 'Network'] as const;
 
 export const SETTING_FIELDS: SettingField[] = [
   {
@@ -43,6 +53,21 @@ export const SETTING_FIELDS: SettingField[] = [
     key: 'extra_sockets', group: 'Workloads', type: 'list', label: 'Other tmux sockets',
     desc: 'Other tmux sockets whose sessions are listed under "Other terminals". "default" is your normal tmux server.',
     pattern: '^[A-Za-z0-9_.-]{1,40}$', item: 'tmux socket name', example: 'default',
+  },
+  {
+    key: 'model_source', group: 'Models', type: 'choice', label: 'Model source',
+    desc: 'Where the Claude roles of a workload find their model: Claude Code\'s own models, or a model server on this host that Claude Code talks to instead. A workload file can say otherwise (defaults.model_source). Takes effect when a role is next started.',
+    def: 'claude', options: MODEL_SOURCES, labels: SOURCE_LABELS,
+  },
+  {
+    key: 'local_model_url', group: 'Models', type: 'text', label: 'Local model server',
+    desc: 'The address of the local model server (Ollama, or another one that speaks the Anthropic API). Used for the local source only: the roles are started with it, and the model lists in this view are read from it once it is saved.',
+    def: LOCAL_URL_DEFAULT, pattern: LOCAL_URL_PATTERN, item: 'server address such as http://127.0.0.1:11434, without a path', example: LOCAL_URL_DEFAULT,
+  },
+  {
+    key: 'local_model', group: 'Models', type: 'text', label: 'Default local model', pick: 'local-model',
+    desc: 'The local model of a role that names none, in its own line or in the defaults of its workload. Not set anywhere: such a role does not start.',
+    def: '', pattern: MODEL_NAME_PATTERN, item: 'model name as the server lists it', example: 'qwen3.5:9b',
   },
   {
     key: 'poll_ms', group: 'Cockpit', type: 'int', label: 'Refresh interval', unit: 'ms',
@@ -78,7 +103,7 @@ export const SETTING_FIELDS: SettingField[] = [
 
 export function defaultSettings(): AppSettings {
   const out: Record<string, number | string | string[]> = {};
-  for (const f of SETTING_FIELDS) out[f.key] = f.type === 'int' ? f.def : f.type === 'path' ? '' : [];
+  for (const f of SETTING_FIELDS) out[f.key] = f.type === 'list' ? [] : f.type === 'path' ? '' : f.def;
   return out as unknown as AppSettings;
 }
 
@@ -102,6 +127,12 @@ export function checkSettings(raw: unknown): { values: Partial<AppSettings>; err
     } else if (field.type === 'path') {
       if (typeof value !== 'string' || !/^[^\0\n]{1,1024}$/.test(value)) errors.push(`${key}: must be a folder path`);
       else values[key] = value;
+    } else if (field.type === 'choice') {
+      if (typeof value !== 'string' || !field.options.includes(value)) errors.push(`${key}: must be one of: ${field.options.join(', ')}`);
+      else values[key] = value;
+    } else if (field.type === 'text') {
+      if (typeof value !== 'string' || !new RegExp(field.pattern).test(value)) errors.push(`${key}: must be a ${field.item}`);
+      else values[key] = value;
     } else if (!Array.isArray(value)) {
       errors.push(`${key}: must be a list`);
     } else {
@@ -118,7 +149,7 @@ export function checkSettings(raw: unknown): { values: Partial<AppSettings>; err
   return { values: values as Partial<AppSettings>, errors };
 }
 
-/** Later layers win for numbers and paths; lists are joined, without repeats. */
+/** Later layers win for numbers, choices, texts and paths; lists are joined, without repeats. */
 export function mergeSettings(...layers: Partial<AppSettings>[]): AppSettings {
   const out = defaultSettings() as unknown as Record<string, number | string | string[]>;
   for (const layer of layers) {

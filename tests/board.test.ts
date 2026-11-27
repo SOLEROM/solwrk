@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { boardFooter, changedAt, skippedLines } from '../shared/src/boardfooter.js';
 import { appendRow, checkRow, deepMerge, foldFile, foldText, nextTask, rowFromPairs, sortForStatus } from '../shared/src/board.js';
 import { REPO } from './helpers.js';
 
@@ -22,6 +23,17 @@ describe('board fold', () => {
     const fold = foldText('{"id":"t1"}\nnot json\n{"no":"id"}\n[1]\n\n{"id":"t2"}\n');
     expect(fold.rows.map((r) => r.id)).toEqual(['t1', 't2']);
     expect(fold.malformed).toBe(3);
+  });
+
+  it('counts the rows read and names the line of each skipped one, as an editor numbers them', () => {
+    const fold = foldText('{"id":"t1"}\nnot json\n{"no":"id"}\n[1]\n\n   \n{"id":"t2"}\n{"id":""}\n{"id":"t1","status":"done"}\n');
+    expect(fold.lines).toBe(7); // the two blank lines are not rows, and not malformed
+    expect(fold.skipped).toEqual([2, 3, 4, 8]);
+    expect(fold.malformed).toBe(4);
+    expect(fold.rows).toHaveLength(2);
+    expect(foldText('')).toEqual({ rows: [], malformed: 0, lines: 0, skipped: [] });
+    expect(foldText('\r\n{"id":"a"}\r\nx\r\n').skipped).toEqual([3]);
+    expect(foldFile(join(tmpdir(), 'solwrk-no-such-board.jsonl'))).toEqual({ rows: [], malformed: 0, lines: 0, skipped: [] });
   });
 
   it('picks the top open task whose dependencies are done, per front', () => {
@@ -85,5 +97,38 @@ describe('parity with the reference board.sh', () => {
     appendRow(queue, rowFromPairs('a1', ['status=done', 'tags=["k"]']));
     appendRow(queue, rowFromPairs('a0', ['title=zero', 'status=open']));
     expect(JSON.parse(ref('fold'))).toEqual(foldFile(queue).rows);
+  });
+});
+
+describe('board footer', () => {
+  const at = new Date(2026, 4, 3, 16, 44, 2).getTime();
+  const later = new Date(2026, 4, 3, 23, 59, 59).getTime();
+  const text = (b: Parameters<typeof boardFooter>[0], now = later): string => boardFooter(b, now).map((p) => p.text).join(' · ');
+  const task = (n: number): { id: string }[] => Array.from({ length: n }, (_, i) => ({ id: `t${i}` }));
+
+  it('says what the file holds, which lines were skipped and when it changed', () => {
+    const board = { rel: 'ops/board/queue.jsonl', rows: task(6), malformed: 1, lines: 23, skipped: [17], mtime: at };
+    expect(text(board)).toBe('ops/board/queue.jsonl · 23 rows folded to 6 tasks · 1 malformed row skipped (line 17) · updated 16:44:02');
+    expect(boardFooter(board, later).map((p) => p.warn)).toEqual([false, false, true, false]);
+  });
+
+  it('leaves the malformed part out of a clean ledger, and uses the singular', () => {
+    expect(text({ rel: 'q.jsonl', rows: task(1), malformed: 0, lines: 1, skipped: [], mtime: at })).toBe('q.jsonl · 1 row folded to 1 task · updated 16:44:02');
+  });
+
+  it('writes out the first lines only when many rows are malformed', () => {
+    expect(skippedLines([3, 9], 2)).toBe(' (lines 3, 9)');
+    expect(skippedLines([1, 2, 3, 4, 5], 5)).toBe(' (lines 1, 2, 3, 4, 5)');
+    expect(skippedLines([1, 2, 3, 4, 5, 6, 7], 7)).toBe(' (lines 1, 2, 3, 4, 5, …)');
+    expect(skippedLines([], 2)).toBe('');
+  });
+
+  it('adds the date when the file changed on another day', () => {
+    expect(changedAt(at, later)).toBe('16:44:02');
+    expect(changedAt(at, at + 24 * 3600 * 1000)).toBe('2026-05-03 16:44:02');
+  });
+
+  it('says so when there is no ledger file', () => {
+    expect(text({ rel: 'q.jsonl', rows: [], malformed: 0, lines: 0, skipped: [], mtime: null })).toBe('q.jsonl · no ledger file yet');
   });
 });

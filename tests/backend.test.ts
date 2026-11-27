@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -198,6 +198,56 @@ describe('registry and lifecycle gateway', () => {
     }
   });
 
+  it('finds text in the history of a terminal with tmux, and leaves the program alone', async () => {
+    tmuxRaw(socket, ['new-session', '-d', '-s', 'hist', '-x', '80', '-y', '10',
+      'i=1; while [ $i -le 60 ]; do echo "row $i Needle; needle"; i=$((i+1)); done; echo ready; exec cat']);
+    const id = `other:${socket}/hist`;
+    const pane = (format: string): string => tmuxRaw(socket, ['display-message', '-p', '-t', '=hist:', format]).trim();
+    await until(() => tmuxRaw(socket, ['capture-pane', '-p', '-t', '=hist:']).includes('ready'));
+    const find = (body: unknown) => call('POST', '/api/terminals/find', { body });
+
+    expect(pane('#{pane_in_mode}')).toBe('0');
+    // lower case ignores case: two in each of the 60 rows; the count is of the whole history, not of the 10 rows shown
+    const first = await find({ terminalId: id, step: 'first', query: 'needle' });
+    expect(first.json).toMatchObject({ ok: true, data: { found: true, count: 120 } });
+    expect(pane('#{pane_in_mode}|#{search_present}')).toBe('1|1');
+    expect(pane('#{copy_cursor_line}')).toBe('row 60 Needle; needle');
+    // older moves up the history, newer comes back down
+    const at = (): string => pane('#{scroll_position}/#{copy_cursor_y}/#{copy_cursor_x}');
+    const start = at();
+    expect((await find({ terminalId: id, step: 'older', query: 'needle' })).json.data).toEqual({ found: true, count: null });
+    expect(at()).not.toBe(start);
+    expect((await find({ terminalId: id, step: 'newer', query: 'needle' })).json.data.found).toBe(true);
+    expect(at()).toBe(start);
+    // a capital letter makes it exact; a closing semicolon is text, not the end of a tmux command
+    expect((await find({ terminalId: id, step: 'first', query: 'Needle;' })).json.data).toEqual({ found: true, count: 60 });
+    expect(pane('#{search_match}')).toBe('Needle;');
+    expect((await find({ terminalId: id, step: 'first', query: 'row 7 ' })).json.data).toEqual({ found: true, count: 1 });
+    expect(pane('#{copy_cursor_line}')).toBe('row 7 Needle; needle');
+    expect((await find({ terminalId: id, step: 'first', query: 'absent' })).json.data).toEqual({ found: false, count: null });
+    // a step after the pane left the copy mode starts the search again
+    tmuxRaw(socket, ['send-keys', '-t', '=hist:', '-X', 'cancel']);
+    expect((await find({ terminalId: id, step: 'older', query: 'needle' })).json.data).toEqual({ found: true, count: 120 });
+    // close goes back to the live screen, twice without harm; the program got no key and still runs
+    expect((await find({ terminalId: id, step: 'close' })).status).toBe(200);
+    expect(pane('#{pane_in_mode}')).toBe('0');
+    expect((await find({ terminalId: id, step: 'close' })).status).toBe(200);
+    expect(pane('#{pane_dead}|#{pane_current_command}')).toBe('0|cat');
+    expect(tmuxRaw(socket, ['capture-pane', '-p', '-t', '=hist:']).trimEnd().endsWith('ready')).toBe(true);
+
+    expect((await find({ terminalId: id, step: 'first', query: '' })).status).toBe(400);
+    expect((await find({ terminalId: id, step: 'first', query: 'a\nb' })).status).toBe(400);
+    expect((await find({ terminalId: id, step: 'first', query: 'x'.repeat(201) })).status).toBe(400);
+    expect((await find({ terminalId: id, step: 'first' })).status).toBe(400);
+    expect((await find({ terminalId: id, step: 'sideways', query: 'needle' })).status).toBe(400);
+    expect((await find({ terminalId: `other:${socket}/nothing`, step: 'first', query: 'needle' })).status).toBe(404);
+    expect((await find({ terminalId: 7, step: 'first', query: 'needle' })).status).toBe(404);
+    expect((await find(null)).status).toBe(400);
+    expect(pane('#{pane_in_mode}')).toBe('0');
+    expect((await call('POST', '/api/terminals/find', { body: { terminalId: id, step: 'first', query: 'needle' }, auth: false })).status).toBe(401);
+    tmuxRaw(socket, ['kill-session', '-t', '=hist']);
+  });
+
   it('pushes registry changes on the event stream', async () => {
     const ws = socketTo('/ws/events');
     const seen: any[] = [];
@@ -289,6 +339,11 @@ describe('read-only file views', () => {
   it('folds the board with the shared engine', async () => {
     const res = await call('GET', '/api/workloads/demo/board');
     expect(res.json.data).toMatchObject({ rel: 'ops/board/queue.jsonl', malformed: 1, rows: [{ id: 't7', status: 'done', title: 'seven' }] });
+    expect(res.json.data).toMatchObject({ lines: 3, skipped: [2] });
+    // what the panel's sort and front filter go by
+    expect(res.json.data).toMatchObject({ statusEnum: expect.arrayContaining(['open', 'done']), frontField: 'target' });
+    // the time is the file's own, not the time of the request
+    expect(res.json.data.mtime).toBe(statSync(join(root, 'ops', 'board', 'queue.jsonl')).mtimeMs);
   });
 
   it('serves the flow of a workload, with what the board and folders hold', async () => {
@@ -300,6 +355,19 @@ describe('read-only file views', () => {
     expect(res.json.data.edges.some((e: any) => e.kind === 'message')).toBe(true);
     expect((await call('GET', '/api/workloads/nope/flow')).status).toBe(404);
     expect((await call('GET', '/api/workloads/demo/flow', { auth: false })).status).toBe(401);
+  });
+
+  it('serves the roles of a workload as they are defined', async () => {
+    const res = await call('GET', '/api/workloads/demo/roles');
+    expect(res.status).toBe(200);
+    const role = (id: string) => res.json.data.roles.find((r: any) => r.id === id);
+    expect(role('mgr')).toMatchObject({ kind: 'claude', pin: true, promptRef: 'builtin:mgr', promptSource: 'builtin', permissionMode: 'acceptEdits' });
+    expect(role('ask').tools).toEqual(['Read', 'Grep']);
+    expect(role('wrk-beta')).toMatchObject({ front: 'beta', defaultUp: false });
+    expect(role('sh')).toMatchObject({ kind: 'shell', command: 'exec sh', prompt: null });
+    expect(role('mgr').prompt.length).toBeGreaterThan(50);
+    expect((await call('GET', '/api/workloads/nope/roles')).status).toBe(404);
+    expect((await call('GET', '/api/workloads/demo/roles', { auth: false })).status).toBe(401);
   });
 
   it('lists and reads files inside a declared root only', async () => {
@@ -316,6 +384,44 @@ describe('read-only file views', () => {
     expect((await call('GET', '/api/workloads/demo/files/reports')).status).toBe(404);
   });
 
+  it('searches the state folders, and only them', async () => {
+    const search = (q: string, opts = {}): Promise<Res> => call('GET', `/api/workloads/demo/search?${q}`, opts);
+    const found = (await search('q=TWO')).json;
+    expect(found).toMatchObject({ ok: true, data: { query: 'TWO', roots: ['findings'], total: 1, truncated: [] } });
+    expect(found.data.files).toEqual([{ root: 'findings', path: 'sub/f2.md', more: false,
+      matches: [{ line: 1, text: '# two', hits: [[2, 5]], cutStart: false, cutEnd: false }] }]);
+    expect((await search('q=two%20')).json.data.total).toBe(1);
+    // the links out of the folder and the hidden file hold this word; the ledger is no state folder
+    const secret = await search('q=topsecret');
+    expect(secret.json.data).toMatchObject({ total: 0, files: [] });
+    expect(secret.body).not.toContain('TOPSECRET');
+    expect((await search('q=seven')).json.data.total).toBe(0);
+    // a pattern is text
+    expect((await search(`q=${encodeURIComponent('(a+)+$')}`)).json.data.total).toBe(0);
+    expect((await search(`q=${encodeURIComponent('.*')}`)).json.data.total).toBe(0);
+
+    for (const q of ['', 'q=', 'q=a', `q=${'x'.repeat(201)}`, 'q=two&q=two', 'q=a%0Ab']) expect((await search(q)).status).toBe(400);
+    expect((await search('q=two', { auth: false })).status).toBe(401);
+    expect((await search('q=two', { headers: { Authorization: 'Bearer wrong' } })).status).toBe(401);
+    expect((await call('GET', '/api/workloads/nope/search?q=two')).status).toBe(404);
+    expect((await call('POST', '/api/workloads/demo/search?q=two', { body: {} })).status).toBe(404);
+  });
+
+  it('cuts a search with many matches short and says so', async () => {
+    const many = join(root, 'ops', 'findings', 'many');
+    mkdirSync(many);
+    for (let i = 0; i < 12; i += 1) writeFileSync(join(many, `m${String(i).padStart(2, '0')}.md`), 'needle in a line\n'.repeat(30));
+    try {
+      const res = (await call('GET', '/api/workloads/demo/search?q=needle')).json.data;
+      expect(res.total).toBe(200);
+      expect(res.files).toHaveLength(10);
+      expect(res.files.every((f: any) => f.matches.length === 20 && f.more)).toBe(true);
+      expect(res.truncated).toEqual(['perFile', 'matches']);
+    } finally {
+      rmSync(many, { recursive: true });
+    }
+  });
+
   it('has no write route for project files', async () => {
     for (const method of ['PUT', 'POST', 'DELETE']) {
       expect((await call(method, '/api/workloads/demo/file/findings?path=f1.md', { body: { text: 'x' } })).status).toBe(404);
@@ -327,6 +433,71 @@ describe('read-only file views', () => {
     expect((await call('PUT', '/api/layouts/user.demo', { body: { grid: 1 } })).status).toBe(200);
     expect((await call('GET', '/api/layouts/user.demo')).json.data).toEqual({ grid: 1 });
     expect((await call('PUT', '/api/layouts/..%2Fx', { body: {} })).status).toBe(400);
+  });
+
+  it('keeps several named layouts per workload', async () => {
+    const base = '/api/named-layouts/named-t';
+    const wide = { grid: { root: 'w' }, panels: { 'term:a': {} }, hidden: [{ id: 'term:b', panel: {}, spot: {} }] };
+    expect((await call('GET', base)).json.data).toEqual([]);
+    const first = await call('PUT', base, { body: { name: '  Wide  view ', layout: wide } });
+    expect(first.status).toBe(200);
+    expect(first.json.data).toEqual([{ name: 'Wide view', at: expect.any(Number) }]);
+    expect((await call('PUT', base, { body: { name: 'Narrow', layout: { panels: { n: {} } } } })).json.data.map((l: { name: string }) => l.name)).toEqual(['Wide view', 'Narrow']);
+    // The layout comes back as it was stored, the hidden panels with it.
+    expect((await call('GET', `${base}/layout?name=${encodeURIComponent('wide view')}`)).json.data).toEqual(wide);
+    expect((await call('GET', `${base}/layout?name=nope`)).status).toBe(404);
+
+    // A name that exists is only replaced when that is asked for.
+    const again = await call('PUT', base, { body: { name: 'wide view', layout: { panels: { other: {} } } } });
+    expect(again.status).toBe(409);
+    expect(again.json.error).toMatch(/already exists/);
+    expect((await call('GET', `${base}/layout?name=Wide%20view`)).json.data).toEqual(wide);
+    expect((await call('PUT', base, { body: { name: 'wide view', layout: { panels: { other: {} } }, overwrite: true } })).status).toBe(200);
+    expect((await call('GET', `${base}/layout?name=Wide%20view`)).json.data).toEqual({ panels: { other: {} } });
+
+    for (const body of [{ name: '', layout: {} }, { name: 'x'.repeat(41), layout: {} }, { name: 'ok' }, { name: 'ok', layout: [] }, null]) {
+      expect((await call('PUT', base, { body: body ?? undefined })).status).toBe(400);
+    }
+
+    expect((await call('POST', `${base}/rename`, { body: { from: 'Narrow', to: 'Wide View' } })).status).toBe(409);
+    expect((await call('POST', `${base}/rename`, { body: { from: 'Narrow', to: ' ' } })).status).toBe(400);
+    expect((await call('POST', `${base}/rename`, { body: { from: 'gone', to: 'x' } })).status).toBe(404);
+    expect((await call('POST', `${base}/rename`, { body: { from: 'narrow', to: 'Slim / 2' } })).json.data.map((l: { name: string }) => l.name)).toEqual(['Wide view', 'Slim / 2']);
+
+    expect((await call('POST', `${base}/remove`, { body: { name: 'gone' } })).status).toBe(404);
+    expect((await call('POST', `${base}/remove`, { body: { name: 'Wide view' } })).json.data.map((l: { name: string }) => l.name)).toEqual(['Slim / 2']);
+    expect(JSON.parse(readFileSync(join(dir, 'state', 'layouts', 'named.named-t.json'), 'utf8')).layouts).toHaveLength(1);
+
+    expect((await call('GET', '/api/named-layouts/..%2Fx')).status).toBe(400);
+    expect((await call('GET', base, { auth: false })).status).toBe(401);
+  });
+
+  it('does not lose a save when several arrive at once', async () => {
+    const base = '/api/named-layouts/named-many';
+    const all = await Promise.all(Array.from({ length: 8 }, (_, i) => call('PUT', base, { body: { name: `l${i}`, layout: { panels: { [i]: {} } } } })));
+    expect(all.every((r) => r.status === 200)).toBe(true);
+    expect((await call('GET', base)).json.data).toHaveLength(8);
+  });
+
+  it('takes over the one layout saved before layouts had names', async () => {
+    const old = { grid: { root: 'o' }, panels: { 'term:a': {} }, hidden: [{ id: 'term:b' }] };
+    expect((await call('PUT', '/api/layouts/user.named-old', { body: old })).status).toBe(200);
+    expect((await call('GET', '/api/named-layouts/named-old')).json.data).toEqual([{ name: 'Saved layout', at: expect.any(Number) }]);
+    expect((await call('GET', '/api/named-layouts/named-old/layout?name=Saved%20layout')).json.data).toEqual(old);
+    // Once only: deleted, it does not come back, and the old file is left alone.
+    expect((await call('POST', '/api/named-layouts/named-old/remove', { body: { name: 'Saved layout' } })).json.data).toEqual([]);
+    expect((await call('GET', '/api/named-layouts/named-old')).json.data).toEqual([]);
+    expect((await call('GET', '/api/layouts/user.named-old')).json.data).toEqual(old);
+  });
+
+  it('says so when the file of named layouts is damaged, and leaves it alone', async () => {
+    const damaged = join(dir, 'state', 'layouts', 'named.named-bad.json');
+    writeFileSync(damaged, '{ not json');
+    const res = await call('GET', '/api/named-layouts/named-bad');
+    expect(res.status).toBe(500);
+    expect(res.json.error).toMatch(/cannot be read/);
+    expect((await call('PUT', '/api/named-layouts/named-bad', { body: { name: 'x', layout: {} } })).status).toBe(500);
+    expect(readFileSync(damaged, 'utf8')).toBe('{ not json');
   });
 });
 
@@ -409,10 +580,72 @@ describe('config layers', () => {
   it('lists the general file, the local file and every workload file', async () => {
     const tree = (await call('GET', '/api/config/tree')).json.data;
     expect(tree.map((e: any) => [e.layer, e.id, e.exists, e.form])).toEqual([
-      ['general', 'solwrk.yaml', false, 'settings'], ['local', 'config.yaml', false, 'settings'], ['workload', file, true, 'workload'],
+      ['general', 'solwrk.yaml', false, 'settings'], ['local', 'config.yaml', false, 'settings'], ['local', 'shortcuts.yaml', false, 'shortcuts'],
+      ['workload', file, true, 'workload'],
     ]);
     expect((await call('GET', '/api/config/tree', { auth: false })).status).toBe(401);
     expect((await call('PUT', '/api/config/doc', { auth: false, body: { layer: 'local', id: 'config.yaml', text: '', sha: null } })).status).toBe(401);
+  });
+
+  it('offers the models of both sources, to a signed-in caller only', async () => {
+    expect((await call('GET', '/api/models', { auth: false })).status).toBe(401);
+    const view = (await call('GET', '/api/models')).json.data;
+    expect(view).toMatchObject({ source: 'claude', localModel: '' });
+    expect(view.claude).toMatchObject({ listed: false, error: null }); // no API key here: the built-in names
+    expect(view.claude.models).toContain('opus');
+    expect(view.local.url).toBe('http://127.0.0.1:11434'); // the default; whether a server answers there is this host's matter
+    expect(Array.isArray(view.local.models)).toBe(true);
+  });
+
+  it('keeps the keyboard shortcuts in a local file: checked on save, in force at once, the defaults when it is broken', async () => {
+    const keys = join(dir, 'config', 'shortcuts.yaml');
+    const inForce = async (): Promise<any> => (await call('GET', '/api/shortcuts')).json.data;
+    expect((await call('GET', '/api/shortcuts', { auth: false })).status).toBe(401);
+    const defaults = await inForce();
+    expect(defaults.errors).toEqual([]);
+    expect(defaults.bindings['terminal.find']).toEqual(['Ctrl+Shift+F']);
+    expect(defaults.bindings['palette.open']).toEqual(['Ctrl+Shift+K']);
+    const empty = (await doc('local', 'shortcuts.yaml')).json.data;
+    expect(empty).toMatchObject({ exists: false, text: '', sha: null, form: 'shortcuts', label: 'Keyboard shortcuts' });
+
+    // refused: a malformed combo, a key without a modifier, a combo the browser keeps, an unknown command, one combo twice, a taken default
+    for (const text of [
+      'bindings: { view.help: "Ctrl+" }\n', 'bindings: { view.help: h }\n', 'bindings: { view.help: Ctrl+T }\n', 'bindings: { no.such: Ctrl+Alt+H }\n',
+      'bindings: { view.help: Ctrl+Alt+H, view.config: Ctrl+Alt+H }\n', 'bindings: { view.help: Ctrl+Shift+K }\n', 'bindings: [a]\n', 'other: 1\n', 'bindings: {\n',
+    ]) {
+      const refused = await put({ layer: 'local', id: 'shortcuts.yaml', text, sha: null });
+      expect(refused.status, text).toBe(422);
+      expect((await call('POST', '/api/config/check', { body: { layer: 'local', id: 'shortcuts.yaml', text } })).json.data.problem, text).not.toBeNull();
+    }
+    expect(existsSync(keys)).toBe(false);
+
+    const text = '# mine\nbindings:\n  view.help: [ctrl+alt+h]\n  palette.open: Ctrl+Shift+Space\n  panel.hide: []\n';
+    const saved = await put({ layer: 'local', id: 'shortcuts.yaml', text, sha: null });
+    expect(saved.status).toBe(200);
+    expect(readFileSync(keys, 'utf8')).toBe(text);
+    expect(statSync(keys).mode & 0o777).toBe(0o600);
+    const now = await inForce();
+    expect(now.errors).toEqual([]);
+    expect(now.bindings).toMatchObject({ 'view.help': ['Ctrl+Alt+H'], 'palette.open': ['Ctrl+Shift+Space'], 'panel.hide': [], 'terminal.find': ['Ctrl+Shift+F'] });
+    expect((await put({ layer: 'local', id: 'shortcuts.yaml', text: '', sha: null })).status).toBe(409); // based on an older version
+
+    // edited by hand into something wrong: the good entries count, the wrong one is named
+    writeFileSync(keys, 'bindings:\n  view.help: Ctrl+Alt+H\n  view.config: x\n');
+    const part = await inForce();
+    expect(part.bindings['view.help']).toEqual(['Ctrl+Alt+H']);
+    expect(part.bindings['view.config']).toEqual([]);
+    expect(part.errors).toHaveLength(1);
+    // not YAML at all, or not a file: the defaults, and the cockpit is told why
+    writeFileSync(keys, 'bindings: {\n');
+    const broken = await inForce();
+    expect(broken.bindings).toEqual(defaults.bindings);
+    expect(broken.errors[0]).toMatch(/shortcuts\.yaml is not used/);
+    rmSync(keys);
+    symlinkSync(join(dir, 'config', 'token'), keys);
+    expect((await inForce()).bindings).toEqual(defaults.bindings);
+    expect((await doc('local', 'shortcuts.yaml')).status).toBe(403);
+    rmSync(keys);
+    expect(await inForce()).toEqual(defaults);
   });
 
   it('saves a settings layer only when it is valid and unchanged underneath, and applies it at once', async () => {
@@ -450,7 +683,7 @@ describe('config layers', () => {
     writeFileSync(join(dir, 'config', 'notes.yaml'), 'a: 1\n');
     symlinkSync(join(dir, 'config', 'token'), join(dir, 'config', 'leak.yaml'));
     const tree = (await call('GET', '/api/config/tree')).json.data.filter((e: any) => e.layer === 'local').map((e: any) => e.id);
-    expect(tree).toEqual(['config.yaml', 'notes.yaml']);
+    expect(tree).toEqual(['config.yaml', 'shortcuts.yaml', 'notes.yaml']);
     expect((await doc('local', 'notes.yaml')).json.data).toMatchObject({ text: 'a: 1\n', form: null });
     for (const id of ['token', '../config/token', 'leak.yaml', '/etc/hostname', '.hidden.yaml', 'missing.yaml', 'a/b.yaml']) {
       const read = await doc('local', id);

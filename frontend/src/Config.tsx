@@ -5,8 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ConfigDoc, ConfigEntry, ConfigLayer } from '../../shared/src/protocol.js';
 import { api } from './api.js';
 import { SettingsForm, WorkloadForm, type Apply } from './ConfigForms.js';
+import { ShortcutsForm } from './ShortcutsForm.js';
 import { NewWorkload } from './NewWorkload.js';
-import { loadUi, toast } from './store.js';
+import { loadShortcuts, loadUi, toast } from './store.js';
 import { parseYaml } from './yamledit.js';
 
 const LAYERS: { id: ConfigLayer; title: string; hint: string }[] = [
@@ -22,12 +23,19 @@ const docUrl = (e: { layer: string; id: string }): string => `/api/config/doc?la
 // saved yet (with the fingerprint of the file it was based on), so that a look at the
 // terminals does not lose work.
 let lastKey: string | null = null;
+const SHOW = 'solwrk:config-file';
+/** Make a file the one the Config view shows, now if it is open, else when it is opened next. */
+export function showConfigFile(layer: ConfigLayer, id: string): void {
+  lastKey = keyOf({ layer, id });
+  window.dispatchEvent(new Event(SHOW));
+}
 let lastMode: 'form' | 'yaml' = 'form';
 const drafts = new Map<string, { text: string; sha: string | null }>();
 
 function about(doc: ConfigDoc): string {
   if (doc.layer === 'general') return 'The same on every host. A saved change applies at once, without a restart.';
   if (doc.layer === 'workload') return 'Read by `wrk` and the cockpit. Roles that are running keep their settings until they are restarted.';
+  if (doc.form === 'shortcuts') return 'The keyboard shortcuts of the cockpit, on this host, the same in every browser. Only what differs from the defaults is written to the file. A saved change applies at once, without a reload.';
   if (doc.form === 'settings') return 'This host only. A number here replaces the general one; a list is added to the general one. A saved change applies at once.';
   return 'solWrk itself reads only config.yaml. This file is shown because it is a YAML file in the same folder.';
 }
@@ -77,6 +85,11 @@ export function ConfigPanel(): React.ReactElement {
     );
   }, []);
   useEffect(loadTree, [loadTree]);
+  useEffect(() => {
+    const show = (): void => { setKey(lastKey); lastMode = 'form'; setMode('form'); };
+    window.addEventListener(SHOW, show);
+    return () => window.removeEventListener(SHOW, show);
+  }, []);
 
   const selected = useMemo(() => entries?.find((e) => keyOf(e) === key) ?? null, [entries, key]);
   const selectedKey = selected ? keyOf(selected) : null;
@@ -151,6 +164,7 @@ export function ConfigPanel(): React.ReactElement {
         toast(saved.layer === 'workload' ? `Saved ${saved.path}. Running roles keep their settings until they are restarted.` : `Saved ${saved.path}. The change is in force.`);
         loadTree();
         loadUi();
+        if (saved.form === 'shortcuts') void loadShortcuts();
       },
       (e: Error) => toast(`Not saved: ${e.message}`, true),
     ).finally(() => setSaving(false));
@@ -221,7 +235,8 @@ export function ConfigPanel(): React.ReactElement {
             {shownMode === 'yaml' ? <RawEditor text={text} onChange={change} /> : (
               <div className="cfg-scroll">
                 {parsed?.error ? <div className="note bad">The text is not valid YAML ({parsed.error}). Correct it in the YAML view.</div>
-                  : doc.form === 'settings' ? <SettingsForm data={parsed?.data} inherited={doc.inherited} local={doc.layer === 'local'} apply={apply} />
+                  : doc.form === 'shortcuts' ? <ShortcutsForm data={parsed?.data} apply={apply} />
+                  : doc.form === 'settings' ? <SettingsForm data={parsed?.data} inherited={doc.inherited} local={doc.layer === 'local'} apply={apply} stamp={`${doc.layer} ${doc.sha}`} />
                     : <WorkloadForm data={parsed?.data} apply={apply} />}
               </div>
             )}

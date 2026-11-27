@@ -4,6 +4,7 @@ name: demo
 root: .
 name_prefix: "demo-"               # agents are `demo-mgr` and `demo-worker`, so they never
                                    # collide with another team's `mgr` on the same host
+activity_hooks: true               # agents tell the cockpit: working / idle / needs you
 defaults:
   permission_mode: acceptEdits
   tools: [Bash, Read, Write, Edit, Grep, Glob]

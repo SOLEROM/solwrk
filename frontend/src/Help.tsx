@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HelpDoc, HelpEntry } from '../../shared/src/protocol.js';
 import { api } from './api.js';
 import { renderHelp } from './markdown.js';
+import { isMac } from './keystate.js';
+import { useStore } from './store.js';
 
 interface Folder { name: string; path: string; pages: HelpEntry[]; folders: Folder[] }
 
@@ -30,6 +32,12 @@ const folderLabel = (name: string): string => name.charAt(0).toUpperCase() + nam
 // The page that was open last, kept while the cockpit page lives, so that going to the
 // terminals and back returns to the same place.
 let lastPath: string | null = null;
+const SHOW = 'solwrk:help-page';
+/** Make a page the one the Help view shows, now if it is open, else when it is opened next. */
+export function showHelpPage(path: string): void {
+  lastPath = path;
+  window.dispatchEvent(new Event(SHOW));
+}
 
 function FolderNode({ folder, depth, current, onOpen }: { folder: Folder; depth: number; current: string | null; onOpen: (path: string) => void }): React.ReactElement {
   const [closed, setClosed] = useState(false);
@@ -58,6 +66,13 @@ export function HelpPanel(): React.ReactElement {
   const [doc, setDoc] = useState<HelpDoc | null>(null);
   const [docError, setDocError] = useState<string | null>(null);
   const view = useRef<HTMLDivElement>(null);
+  const shortcuts = useStore((s) => s.shortcuts);
+
+  useEffect(() => {
+    const show = (): void => setPath(lastPath);
+    window.addEventListener(SHOW, show);
+    return () => window.removeEventListener(SHOW, show);
+  }, []);
 
   useEffect(() => {
     api.get<HelpEntry[]>('/api/help/tree').then(
@@ -94,7 +109,7 @@ export function HelpPanel(): React.ReactElement {
 
   const tree = useMemo(() => toTree(pages ?? []), [pages]);
   const known = useMemo(() => new Set((pages ?? []).map((p) => p.path)), [pages]);
-  const html = useMemo(() => (doc ? renderHelp(doc.text, doc.path, known) : ''), [doc, known]);
+  const html = useMemo(() => (doc ? renderHelp(doc.text, doc.path, known, { bindings: shortcuts, mac: isMac() }) : ''), [doc, known, shortcuts]);
   const index = pages?.findIndex((p) => p.path === path) ?? -1;
   const prev = pages && index > 0 ? pages[index - 1] : null;
   const next = pages && index >= 0 && index < pages.length - 1 ? pages[index + 1] : null;

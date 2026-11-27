@@ -1,16 +1,18 @@
 // Read-only views of a workload's board and state folders. Every path is resolved through
 // symlinks and must stay inside the declared root. There is no write route.
-import { existsSync, promises as fs, realpathSync } from 'node:fs';
+import { existsSync, promises as fs, realpathSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { watch, type FSWatcher } from 'chokidar';
 import { foldFile, sortForStatus } from '../../shared/src/board.js';
+import { annotateFindings, FINDINGS_KEY, SCRIBE_ROLE } from '../../shared/src/findings.js';
 import { buildFlow, type FolderStat } from '../../shared/src/flow.js';
 import type { BoardView, FileContent, FileEntry, FlowView } from '../../shared/src/protocol.js';
 import type { Workload } from '../../shared/src/spec.js';
 
-const MAX_ENTRIES = 500;
+export const MAX_ENTRIES = 500; // files listed of one state folder
 const MAX_DEPTH = 6;
 const MAX_BYTES = 512 * 1024;
+const MAX_SKIPPED = 50; // line numbers of malformed board rows sent to the browser; the count is always whole
 
 export class FileError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -20,12 +22,18 @@ export class FileError extends Error {
 
 export function boardView(workload: Workload): BoardView {
   if (!workload.board) throw new FileError('this workload has no board', 404);
-  const fold = existsSync(workload.board.file)
-    ? foldFile(confined(workload, workload.board.file, 'no board file'))
-    : { rows: [], malformed: 0, lines: 0 };
+  let fold: ReturnType<typeof foldFile> = { rows: [], malformed: 0, lines: 0, skipped: [] };
+  let mtime: number | null = null;
+  if (existsSync(workload.board.file)) {
+    const file = confined(workload, workload.board.file, 'no board file');
+    mtime = statSync(file).mtimeMs; // before the read: a row appended meanwhile shows as a newer time on the next load
+    fold = foldFile(file);
+  }
   return {
     rel: workload.board.rel, columns: workload.board.columns, fields: workload.board.fields,
+    statusEnum: workload.board.statusEnum, frontField: workload.board.frontField,
     rows: sortForStatus(fold.rows), malformed: fold.malformed,
+    lines: fold.lines, skipped: fold.skipped.slice(0, MAX_SKIPPED), mtime,
   };
 }
 
@@ -83,12 +91,27 @@ export async function listFiles(workload: Workload, key: string): Promise<FileEn
       } else if (entry.isFile()) {
         // Symbolic links are not followed or listed: isFile() is false for a link.
         const st = await fs.stat(full);
-        out.push({ path: full.slice(root.length + 1), size: st.size, mtime: st.mtimeMs });
+        out.push({ path: full.slice(root.length + 1), size: st.size, mtime: st.mtimeMs, author: null, filed: null });
       }
     }
   };
   await walk(root, 0);
   return out;
+}
+
+/** The files of a state folder as the files panel shows them: findings say who wrote them and whether they are filed. */
+export async function filesView(workload: Workload, key: string): Promise<FileEntry[]> {
+  const files = await listFiles(workload, key);
+  if (key !== FINDINGS_KEY) return files;
+  let rows: ReturnType<typeof foldFile>['rows'] = [];
+  if (workload.board && existsSync(workload.board.file)) {
+    try { // without a readable board the writers are unknown; the files are still listed
+      rows = foldFile(confined(workload, workload.board.file, 'no board file')).rows;
+    } catch {
+      rows = [];
+    }
+  }
+  return annotateFindings(files, rows, workload.roles.some((r) => r.id === SCRIBE_ROLE && r.kind === 'claude'));
 }
 
 export async function readFile(workload: Workload, key: string, rel: unknown): Promise<FileContent> {

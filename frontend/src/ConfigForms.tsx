@@ -2,7 +2,11 @@
 // workload file. A form never holds its own copy of the file: it shows the parsed YAML
 // text and turns every change into an edit of that text (see yamledit.ts).
 import { useEffect, useState } from 'react';
+import { OUTPUT_LOG } from '../../shared/src/loglimits.js';
+import { MODEL_SOURCES, SOURCE_LABELS, type ModelSource } from '../../shared/src/models.js';
+import type { ModelsView } from '../../shared/src/protocol.js';
 import { SETTING_FIELDS, SETTING_GROUPS, type SettingField } from '../../shared/src/settings.js';
+import { listProblem, ModelInput, modelOptions, unlisted, useModels } from './ModelPick.js';
 import { addAt, moveAt, renameKey, setAt, type Path } from './yamledit.js';
 
 /** Replace the text with an edited one. */
@@ -72,13 +76,13 @@ function ListInput({ items, onChange, placeholder, label }: { items: string[]; o
     }} />;
 }
 
-function SelectInput({ value, options, fallback, onChange, label }: { value: unknown; options: readonly string[]; fallback: string; onChange: (v: string | undefined) => void; label: string }): React.ReactElement {
+function SelectInput({ value, options, labels, fallback, onChange, label }: { value: unknown; options: readonly string[]; labels?: Record<string, string>; fallback: string; onChange: (v: string | undefined) => void; label: string }): React.ReactElement {
   const current = shownText(value);
   return (
     <select aria-label={label} value={current} onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)}>
       <option value="">{fallback}</option>
       {current !== '' && !options.includes(current) && <option value={current}>{current}</option>}
-      {options.map((o) => <option key={o} value={o}>{o}</option>)}
+      {options.map((o) => <option key={o} value={o}>{labels?.[o] ?? o}</option>)}
     </select>
   );
 }
@@ -118,13 +122,19 @@ function inheritedNote(field: SettingField, inherited: Inherited, local: boolean
   if (field.type === 'path') return set || !local || !below ? null : `Not set here: ${String(below)} applies (from the general layer).`;
   const source = local ? 'from the general layer or the built-in default' : 'the built-in default';
   if (field.type === 'int') return set ? null : `Not set here: ${String(below ?? field.def)} applies (${source}).`;
+  if (field.type === 'choice' || field.type === 'text') {
+    const value = String(below ?? field.def);
+    const shown = field.type === 'choice' ? field.labels[value] ?? value : value;
+    return set ? null : shown === '' ? 'Not set here, and nowhere else.' : `Not set here: ${shown} applies (${source}).`;
+  }
   const list = Array.isArray(below) ? below : [];
   return local && list.length > 0 ? `Added to the general layer's: ${list.join(', ')}` : null;
 }
 
-export function SettingsForm({ data, inherited, local, apply }: {
-  data: unknown; inherited: Inherited; local: boolean; apply: Apply;
+export function SettingsForm({ data, inherited, local, apply, stamp }: {
+  data: unknown; inherited: Inherited; local: boolean; apply: Apply; stamp?: unknown;
 }): React.ReactElement {
+  const { models, failed } = useModels(stamp);
   if (data !== null && data !== undefined && !isObj(data)) return <div className="note bad">This file is not a mapping of settings. Correct it in the YAML view.</div>;
   const values = asObj(data);
   const unknown = Object.keys(values).filter((k) => !SETTING_FIELDS.some((f) => f.key === k));
@@ -138,10 +148,16 @@ export function SettingsForm({ data, inherited, local, apply }: {
             const set = values[f.key] !== undefined;
             return (
               <Row key={f.key} label={f.label} name={f.key} set={set} onReset={() => edit([f.key], undefined)}
+                warn={f.type === 'text' && f.pick === 'local-model' ? listProblem(models, failed, 'local') ?? unlisted(models, 'local', values[f.key]) : null}
                 desc={<>{f.desc} <span className="dim">{inheritedNote(f, inherited, local, set)}</span></>}>
                 {f.type === 'path' ? <TextInput label={f.label} wide value={values[f.key]} placeholder={`for example ${f.example}`} onChange={(v) => edit([f.key], v)} />
                   : f.type === 'int' ? <NumberInput label={f.label} value={values[f.key]} min={f.min} max={f.max} unit={`${f.unit} · ${f.min} to ${f.max}`}
                       placeholder={String(inherited?.[f.key] ?? f.def)} onChange={(v) => edit([f.key], v)} />
+                  : f.type === 'choice' ? <SelectInput label={f.label} value={values[f.key]} options={f.options} labels={f.labels}
+                      fallback={`not set here (${f.labels[String(inherited?.[f.key] ?? f.def)] ?? f.def})`} onChange={(v) => edit([f.key], v)} />
+                  : f.type === 'text' && f.pick === 'local-model' ? <ModelInput label={f.label} value={values[f.key]} options={modelOptions(models, 'local')}
+                      fallback={`not set here (${String(inherited?.[f.key] ?? '') || 'no default local model'})`} onChange={(v) => edit([f.key], v)} />
+                  : f.type === 'text' ? <TextInput label={f.label} wide value={values[f.key]} placeholder={String(inherited?.[f.key] ?? f.def) || `for example ${f.example}`} onChange={(v) => edit([f.key], v)} />
                   : <ListInput label={f.label} items={asList(values[f.key])} placeholder={`one per line, for example ${f.example}`} onChange={(v) => edit([f.key], v)} />}
               </Row>
             );
@@ -167,7 +183,14 @@ function freshName(taken: string[], base: string): string {
   }
 }
 
-function RoleCard({ role, index, count, defaults, apply }: { role: unknown; index: number; count: number; defaults: Obj; apply: Apply }): React.ReactElement {
+/** The models of a workload's forms: the lists, the source in force, and what a role gets when it names no model. */
+interface ModelCtx { models: ModelsView | null; failed: string | null; source: ModelSource }
+const isSource = (v: unknown): v is ModelSource => MODEL_SOURCES.includes(v as ModelSource);
+/** What applies when neither the role nor the defaults name a model. */
+const noModel = (ctx: ModelCtx): string =>
+  ctx.source === 'claude' ? 'Claude\'s own default' : ctx.models?.localModel ? `${ctx.models.localModel}, from the app settings` : 'none: choose one, or set the default local model in the app settings';
+
+function RoleCard({ role, index, count, defaults, apply, ctx }: { role: unknown; index: number; count: number; defaults: Obj; apply: Apply; ctx: ModelCtx }): React.ReactElement {
   const path: Path = ['roles', index];
   if (!isObj(role)) return <div className="cfg-card"><div className="note bad">roles[{index}] is not a mapping. Correct it in the YAML view.</div></div>;
   const edit = (key: string, value: unknown): void => apply((text) => setAt(text, [...path, key], value));
@@ -178,8 +201,8 @@ function RoleCard({ role, index, count, defaults, apply }: { role: unknown; inde
   const misplaced = (key: string): string | null =>
     !has(key) ? null : kind === 'shell' && CLAUDE_ONLY.includes(key) ? 'Does not apply to a shell role: remove it.'
       : kind === 'claude' && key === 'command' ? 'Applies to a shell role only: remove it.' : null;
-  const row = (key: string, label: string, desc: string, control: React.ReactNode): React.ReactNode =>
-    show(key) && <Row label={label} name={key} desc={desc} set={has(key)} onReset={() => edit(key, undefined)} warn={misplaced(key)}>{control}</Row>;
+  const row = (key: string, label: string, desc: string, control: React.ReactNode, warn: string | null = null): React.ReactNode =>
+    show(key) && <Row label={label} name={key} desc={desc} set={has(key)} onReset={() => edit(key, undefined)} warn={misplaced(key) ?? warn}>{control}</Row>;
   return (
     <details className="cfg-card" open>
       <summary>
@@ -205,8 +228,10 @@ function RoleCard({ role, index, count, defaults, apply }: { role: unknown; inde
         <ListInput label="Tools" items={asList(role.tools)} placeholder={`default: ${asList(defaults.tools).join(', ') || DEFAULT_TOOLS}`} onChange={(v) => edit('tools', v)} />)}
       {row('permission_mode', 'Permission mode', 'All Claude roles of one workload must use the same mode.',
         <SelectInput label="Permission mode" value={role.permission_mode} options={MODES} fallback={`default (${shownText(defaults.permission_mode) || 'acceptEdits'})`} onChange={(v) => edit('permission_mode', v)} />)}
-      {row('model', 'Model', 'The model name passed to Claude. Empty: the default.',
-        <TextInput label="Model" value={role.model} placeholder={shownText(defaults.model) || '(Claude\'s own default)'} onChange={(v) => edit('model', v)} />)}
+      {row('model', 'Model', `The model this agent runs with, from the workload's model source (${SOURCE_LABELS[ctx.source]}; see Defaults). Not set: the default.`,
+        <ModelInput label="Model" value={role.model} options={modelOptions(ctx.models, ctx.source)}
+          fallback={`default (${shownText(defaults.model) || noModel(ctx)})`} onChange={(v) => edit('model', v)} />,
+        unlisted(ctx.models, ctx.source, role.model))}
       {row('command', 'Command', 'What the shell runs. Empty: an interactive login shell.',
         <TextInput label="Command" wide value={role.command} placeholder={'exec "$SHELL" -i'} onChange={(v) => edit('command', v)} />)}
       <Row label="Fronts" name="fronts" set={has('fronts')} onReset={() => edit('fronts', undefined)} desc="One role per front, one per line. Empty: a single role.">
@@ -229,6 +254,7 @@ function RoleCard({ role, index, count, defaults, apply }: { role: unknown; inde
 }
 
 export function WorkloadForm({ data, apply }: { data: unknown; apply: Apply }): React.ReactElement {
+  const { models, failed } = useModels(); // before any return: a hook must run on every render
   if (!isObj(data)) return <div className="note bad">A workload file must be a mapping. Correct it in the YAML view.</div>;
   const edit = (path: Path, value: unknown): void => apply((text) => setAt(text, path, value));
   const defaults = asObj(data.defaults);
@@ -236,6 +262,7 @@ export function WorkloadForm({ data, apply }: { data: unknown; apply: Apply }): 
   const state = asObj(data.state);
   const roles = Array.isArray(data.roles) ? data.roles : [];
   const presets = Array.isArray(data.presets) ? data.presets : [];
+  const ctx: ModelCtx = { models, failed, source: isSource(defaults.model_source) ? defaults.model_source : models?.source ?? 'claude' };
   const top = (key: string, label: string, desc: string, placeholder: string): React.ReactElement => (
     <Row label={label} name={key} desc={desc} set={data[key] !== undefined} onReset={key === 'name' ? undefined : () => edit([key], undefined)}>
       <TextInput label={label} value={data[key]} placeholder={placeholder} onChange={(v) => edit([key], key === 'name' ? v ?? '' : v)} />
@@ -252,13 +279,36 @@ export function WorkloadForm({ data, apply }: { data: unknown; apply: Apply }): 
         {top('name', 'Name', 'The workload\'s id. It names the tmux sessions: changing it while roles run detaches them from the cockpit. Stop the workload first.', '')}
         {top('root', 'Root folder', 'Where the roles work, relative to this file.', '.')}
         {top('name_prefix', 'Agent name prefix', 'Put before each agent\'s name, so that two teams on one host do not both have a "mgr".', '(none)')}
+        <Row label="Activity hooks" name="activity_hooks" set={data.activity_hooks !== undefined} onReset={() => edit(['activity_hooks'], undefined)}
+          desc="Start each agent with hooks that tell the cockpit whether it is working, idle or waiting for you. They record a time and one word per event, never a prompt or a tool call. Takes effect when a role is next started.">
+          <BoolInput label="Agents report working / idle / needs you" value={data.activity_hooks} fallback={false} onChange={(on) => edit(['activity_hooks'], on)} />
+        </Row>
+        <Row label="Output log" name="output_log" set={data.output_log !== undefined} onReset={() => edit(['output_log'], undefined)}
+          desc="Write everything each role prints to a file in the solWrk state folder, so that it can be read after the role was stopped (role menu: Open output log). The log holds whatever appears in the terminal, secrets included. Off unless turned on here. Takes effect when a role is next started or restarted."
+          warn={data.output_log === true ? 'On: the terminal output of this workload\'s roles is kept on disk.' : null}>
+          <BoolInput label="Keep a log of what each role prints" value={data.output_log} fallback={false} onChange={(on) => edit(['output_log'], on)} />
+        </Row>
+        <Row label="Output log size" name="output_log_max_kb" set={data.output_log_max_kb !== undefined} onReset={() => edit(['output_log_max_kb'], undefined)}
+          desc="The most disk one role's log may take. At the limit the oldest output is dropped: the newest half of the limit, at least, is always kept. Used only while the output log is on.">
+          <NumberInput label="Output log size" value={data.output_log_max_kb} min={OUTPUT_LOG.minKb} max={OUTPUT_LOG.maxKb} unit={`kB per role · ${OUTPUT_LOG.minKb} to ${OUTPUT_LOG.maxKb}`}
+            placeholder={String(OUTPUT_LOG.defKb)} onChange={(v) => edit(['output_log_max_kb'], v)} />
+        </Row>
       </Section>
 
       <Section title="Defaults" desc="What a role gets when it does not say otherwise.">
         {sub('defaults', defaults, 'kind', 'Kind', '', (v, set) => <SelectInput label="Default kind" value={v} options={KINDS} fallback="default (claude)" onChange={set} />)}
         {sub('defaults', defaults, 'permission_mode', 'Permission mode', '', (v, set) => <SelectInput label="Default permission mode" value={v} options={MODES} fallback="default (acceptEdits)" onChange={set} />)}
         {sub('defaults', defaults, 'tools', 'Tools', 'Tools an agent may use without asking, one per line.', (v, set) => <ListInput label="Default tools" items={asList(v)} placeholder={`default: ${DEFAULT_TOOLS}`} onChange={set} />)}
-        {sub('defaults', defaults, 'model', 'Model', '', (v, set) => <TextInput label="Default model" value={v} placeholder="(Claude's own default)" onChange={set} />)}
+        <Row label="Model source" name="defaults.model_source" set={defaults.model_source !== undefined} onReset={() => edit(['defaults', 'model_source'], undefined)}
+          desc="Where the agents of this workload find their model: Claude Code's own models, or a model on this host (the local model server of the app settings) that Claude Code talks to instead. It decides which models the lists below and in the roles offer. Not set: the app setting. Takes effect when a role is next started."
+          warn={listProblem(models, failed, ctx.source)}>
+          <SelectInput label="Model source" value={defaults.model_source} options={MODEL_SOURCES} labels={SOURCE_LABELS}
+            fallback={`app setting (${models ? SOURCE_LABELS[models.source] : '…'})`} onChange={(v) => edit(['defaults', 'model_source'], v)} />
+        </Row>
+        <Row label="Model" name="defaults.model" set={defaults.model !== undefined} onReset={() => edit(['defaults', 'model'], undefined)}
+          desc="The model of every agent that names none." warn={unlisted(models, ctx.source, defaults.model)}>
+          <ModelInput label="Default model" value={defaults.model} options={modelOptions(models, ctx.source)} fallback={`not set (${noModel(ctx)})`} onChange={(v) => edit(['defaults', 'model'], v)} />
+        </Row>
       </Section>
 
       <Section title="Task board" desc="The shared task ledger that `wrk task` writes and the board panel shows.">
@@ -292,7 +342,7 @@ export function WorkloadForm({ data, apply }: { data: unknown; apply: Apply }): 
 
       <Section title="Roles" desc="The terminals of this workload, in the order of the tree.">
         {!Array.isArray(data.roles) && data.roles !== undefined && <div className="note bad">roles is not a list. Correct it in the YAML view.</div>}
-        {roles.map((role, i) => <RoleCard key={i} role={role} index={i} count={roles.length} defaults={defaults} apply={apply} />)}
+        {roles.map((role, i) => <RoleCard key={i} role={role} index={i} count={roles.length} defaults={defaults} apply={apply} ctx={ctx} />)}
         <div className="cfg-actions">
           <button onClick={() => apply((t) => addAt(t, ['roles'], { id: freshName(roles.map((r) => shownText(asObj(r).id)), 'worker'), prompt: 'builtin:worker' }))}>Add a Claude role</button>
           <button onClick={() => apply((t) => addAt(t, ['roles'], { id: freshName(roles.map((r) => shownText(asObj(r).id)), 'sh'), kind: 'shell' }))}>Add a shell role</button>

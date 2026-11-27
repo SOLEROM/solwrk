@@ -1,8 +1,9 @@
 // The lifecycle gateway: the cockpit's only way to start or stop anything, and it does so
 // by asking the runner. Verb, workload and roles are checked against fixed lists; the
 // arguments go to execFile as an array, so nothing from the client reaches a shell.
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { cliEntry } from '../../shared/src/paths.js';
 import type { LifecycleResult, LifecycleVerb } from '../../shared/src/protocol.js';
 import type { Registry } from './registry.js';
@@ -55,5 +56,29 @@ export function runWrk(args: string[]): Promise<LifecycleResult> {
       const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 1) : 0;
       resolvePromise({ code, output: (stdout + stderr).trim() });
     });
+  });
+}
+
+/**
+ * Run `wrk` and hand each line it prints to `onLine` as it arrives; what it writes to stderr
+ * is the `output`. For the team-wide actions, which report role by role.
+ */
+export function streamWrk(args: string[], onLine: (line: string) => void, timeoutMs = 120_000): Promise<LifecycleResult> {
+  if (!existsSync(cliEntry())) return Promise.reject(new LifecycleError('the runner is not built'));
+  const wrk = [process.execPath, cliEntry(), ...args];
+  const argv = useScope() ? ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--', ...wrk] : wrk;
+  return new Promise((resolvePromise) => {
+    const child = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] });
+    let errors = '';
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); }, timeoutMs);
+    createInterface({ input: child.stdout }).on('line', onLine);
+    child.stderr.on('data', (chunk: Buffer) => { if (errors.length < 1 << 16) errors += chunk.toString('utf8'); });
+    const end = (code: number): void => {
+      clearTimeout(timer);
+      resolvePromise({ code, output: (timedOut ? `${errors}\nthe runner did not end in ${timeoutMs / 1000} s and was stopped` : errors).trim() });
+    };
+    child.on('error', (err) => { errors += err.message; end(1); });
+    child.on('close', (code) => end(code ?? 1));
   });
 }

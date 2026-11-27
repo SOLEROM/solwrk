@@ -2,6 +2,7 @@
 // links, rewritten so that a link can only open another manual page or an http(s) address.
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
+import { BLOCK_LANGS, drawBlock, type BlockContext } from './helpblocks.js';
 
 const FORBID_TAGS = ['img', 'picture', 'video', 'audio', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'style', 'svg', 'math', 'link', 'base'];
 const FORBID_ATTR = ['src', 'srcset', 'style', 'action', 'formaction', 'xlink:href', 'target', 'class', 'id', 'name'];
@@ -25,16 +26,36 @@ export function resolveHelpLink(from: string, href: string): string | null {
   return parts.length > 0 ? parts.join('/') : null;
 }
 
+const MARK = '@@solwrk-drawn-block:';
+
 /**
  * A manual page as HTML. A link to another page loses its `href` and carries the page in
  * `data-doc` (the Help view opens it in place); an http(s) link opens in a new tab; any
  * other link is made inert.
  */
-export function renderHelp(text: string, path: string, known: ReadonlySet<string>): string {
-  const html = marked.parse(text, { async: false, gfm: true });
+export function renderHelp(text: string, path: string, known: ReadonlySet<string>, context?: BlockContext): string {
+  // A fenced block in one of the drawn languages (```keyboard) is not shown as code: its
+  // text is set aside here and a mark put in its place, and after the page was sanitized
+  // the mark is replaced by a drawing made from that text. No HTML of the page is trusted
+  // for it: the drawing is built node by node, with the text as text.
+  const drawn: { lang: string; text: string }[] = [];
+  const tokens = marked.lexer(text, { gfm: true });
+  marked.walkTokens(tokens, (token) => {
+    if (token.type !== 'code' || !BLOCK_LANGS.includes((token as { lang?: string }).lang ?? '')) return;
+    const code = token as { lang: string; text: string };
+    drawn.push({ lang: code.lang, text: code.text });
+    code.lang = '';
+    code.text = `${MARK}${drawn.length - 1}`;
+  });
+  const html = marked.parser(tokens, { gfm: true });
   const clean = DOMPurify.sanitize(html, { FORBID_TAGS, FORBID_ATTR, ALLOW_DATA_ATTR: false });
   const box = document.createElement('template');
   box.innerHTML = clean;
+  for (const pre of Array.from(box.content.querySelectorAll('pre'))) {
+    const found = new RegExp(`^${MARK}(\\d+)\\s*$`).exec(pre.textContent ?? '');
+    const block = found ? drawn[Number(found[1])] : undefined;
+    if (block) pre.replaceWith(drawBlock(block.lang, block.text, context));
+  }
   for (const a of Array.from(box.content.querySelectorAll('a'))) {
     const href = a.getAttribute('href') ?? '';
     a.removeAttribute('href');

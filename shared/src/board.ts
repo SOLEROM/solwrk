@@ -5,7 +5,11 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSyn
 import { dirname } from 'node:path';
 
 export type Row = Record<string, unknown> & { id: string };
-export interface Fold { rows: Row[]; malformed: number; lines: number }
+/**
+ * `lines`: the rows read, good and malformed; a blank line is not a row. `skipped`: the line
+ * of each malformed row in the file, counted from 1 as an editor does (blank lines included).
+ */
+export interface Fold { rows: Row[]; malformed: number; lines: number; skipped: number[] }
 export interface BoardRules { fields: string[]; statusEnum: string[]; frontField: string; columns: string[] }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -24,30 +28,30 @@ const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 export function foldText(text: string): Fold {
   const byId = new Map<string, Record<string, unknown>>();
-  let malformed = 0;
+  const skipped: number[] = [];
   let lines = 0;
-  for (const line of text.split('\n')) {
+  for (const [index, line] of text.split('\n').entries()) {
     if (line.trim() === '') continue;
     lines++;
     let row: unknown;
     try {
       row = JSON.parse(line);
     } catch {
-      malformed++;
+      skipped.push(index + 1);
       continue;
     }
     if (!isObject(row) || typeof row.id !== 'string' || row.id === '') {
-      malformed++;
+      skipped.push(index + 1);
       continue;
     }
     byId.set(row.id, deepMerge(byId.get(row.id) ?? {}, row));
   }
   const rows = [...byId.values()].sort((a, b) => cmp(a.id as string, b.id as string)) as Row[];
-  return { rows, malformed, lines };
+  return { rows, malformed: skipped.length, lines, skipped };
 }
 
 export function foldFile(file: string): Fold {
-  if (!existsSync(file)) return { rows: [], malformed: 0, lines: 0 };
+  if (!existsSync(file)) return { rows: [], malformed: 0, lines: 0, skipped: [] };
   return foldText(readFileSync(file, 'utf8'));
 }
 

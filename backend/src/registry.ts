@@ -2,13 +2,15 @@
 // has. It only observes. Nothing here starts, stops or changes a session.
 import { EventEmitter } from 'node:events';
 import { statSync } from 'node:fs';
+import { activityFile, readActivity } from '../../shared/src/activity.js';
 import { terminalIdForOther, terminalIdForRole } from '../../shared/src/ids.js';
 import { attentionOf } from '../../shared/src/attention.js';
 import { hiddenWorkloadFiles, knownWorkloadFiles } from '../../shared/src/known.js';
+import { outputLogSize } from '../../shared/src/outputlog.js';
 import { tmuxSocket } from '../../shared/src/paths.js';
 import type { Activity, OtherTerminal, RoleView, Snapshot, WorkloadView } from '../../shared/src/protocol.js';
 import { loadWorkload, type Workload } from '../../shared/src/spec.js';
-import { captureScreen, listPanes, paneFor, runtimeOf, type PaneInfo } from '../../shared/src/tmux.js';
+import { captureScreen, isLogging, listPanes, paneFor, paneTimes, runtimeOf, type PaneInfo } from '../../shared/src/tmux.js';
 
 interface Loaded { mtime: number; workload: Workload | null; error: string | null }
 export interface TerminalTarget { socket: string; session: string }
@@ -118,7 +120,7 @@ export class Registry extends EventEmitter {
       const { workload, error } = this.load(file);
       if (!workload || byId.has(workload.name)) {
         views.push({
-          id: `invalid-${++invalid}`, file, root: '', roles: [], presets: [], board: null, state: [],
+          id: `invalid-${++invalid}`, file, root: '', roles: [], presets: [], board: null, state: [], outputLog: null,
           error: error ?? `another loaded file already defines a workload named "${workload!.name}"`,
         });
         continue;
@@ -134,20 +136,28 @@ export class Registry extends EventEmitter {
         }
         return {
           id: role.id, name: role.name, kind: role.kind, front: role.front, pin: role.pin, defaultUp: role.defaultUp,
-          runtime, exitStatus: pane?.dead ? pane.exitStatus : null, clients: pane?.clients ?? 0,
-          activity: activityOf(pane, this.activeWithin), attention: null, terminalId,
+          runtime, exitStatus: pane?.dead ? pane.exitStatus : null, ...paneTimes(pane), clients: pane?.clients ?? 0,
+          activity: activityOf(pane, this.activeWithin), attention: null,
+          logging: isLogging(pane), hasLog: outputLogSize(workload.name, role.id) !== null, terminalId,
         };
       });
-      // A Claude role that shows a question is waiting for the human: read its screen.
+      // A Claude role that shows a question is waiting for the human: read its screen. With
+      // activity hooks, Claude also says so itself, and says whether it works or sits idle.
       await Promise.all(roles.map(async (view) => {
         const pane = view.kind === 'claude' && view.runtime === 'up' ? paneFor(panes, workload.name, view.id) : undefined;
-        if (pane) view.attention = attentionOf(await captureScreen(pane.session, socket));
+        if (!pane) return;
+        view.attention = attentionOf(await captureScreen(pane.session, socket));
+        const hook = workload.activityHooks ? hookActivityOf(workload.name, view.id, pane) : null;
+        if (!hook) return;
+        view.activity = hook.activity;
+        if (hook.asking) view.attention ??= ASKING;
       }));
       views.push({
         id: workload.name, file, root: workload.root, error: null, roles,
         presets: workload.presets,
         board: workload.board ? { rel: workload.board.rel } : null,
         state: Object.entries(workload.state).map(([key, v]) => ({ key, rel: v.rel })),
+        outputLog: workload.outputLog,
       });
     }
 
@@ -177,6 +187,21 @@ export class Registry extends EventEmitter {
     }
     return next;
   }
+}
+
+/** Shown for a role that waits for you when its screen does not give the question. */
+const ASKING = 'is waiting for your answer';
+// Esc in the middle of a turn fires no hook, so "working" would stay forever. A working
+// Claude redraws its screen every second; one that is silent this long was interrupted.
+const WORKING_STALE_S = 15;
+
+/** What the role's hooks last said, or null to fall back on terminal output. */
+function hookActivityOf(workload: string, role: string, pane: PaneInfo): { activity: Activity; asking: boolean } | null {
+  const hook = readActivity(activityFile(workload, role));
+  if (!hook || hook.state === 'ended') return null;
+  if (hook.state === 'attention') return { activity: 'idle', asking: true };
+  const silent = pane.quietFor !== null && pane.quietFor > WORKING_STALE_S;
+  return { activity: hook.state === 'working' && !silent ? 'working' : 'idle', asking: false };
 }
 
 function activityOf(pane: PaneInfo | undefined, activeWithin: number): Activity {

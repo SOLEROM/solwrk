@@ -2,7 +2,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { LineCounter, parseDocument, isMap, isSeq, type Document } from 'yaml';
-import { isId } from './ids.js';
+import { hookSettings } from './activity.js';
+import { FRONT_ID, isId } from './ids.js';
+import { OUTPUT_LOG } from './loglimits.js';
+import { MODEL_SOURCES, type ModelSource } from './models.js';
 import { roleLibraryDir } from './paths.js';
 import { render, type TemplateVars } from './template.js';
 
@@ -43,6 +46,15 @@ export interface Workload {
   file: string;
   root: string;
   namePrefix: string;
+  /** Start Claude roles with the hooks that report working / idle / needs you. */
+  activityHooks: boolean;
+  /**
+   * Set when the workload asks for the per-role output log (`output_log: true`): everything a
+   * role prints is also written to a file in the state folder. `maxKb` is the limit per role.
+   */
+  outputLog: { maxKb: number } | null;
+  /** Where the Claude roles find their model (`defaults.model_source`). Null: the app setting decides. */
+  modelSource: ModelSource | null;
   board: BoardSpec | null;
   state: Record<string, { rel: string; abs: string }>;
   roles: RoleSpec[];
@@ -52,8 +64,8 @@ export interface Workload {
 
 export class SpecError extends Error {}
 
-const TOP_KEYS = ['name', 'root', 'name_prefix', 'defaults', 'board', 'state', 'roles', 'presets'];
-const DEFAULT_KEYS = ['kind', 'permission_mode', 'tools', 'model'];
+const TOP_KEYS = ['name', 'root', 'name_prefix', 'activity_hooks', 'output_log', 'output_log_max_kb', 'defaults', 'board', 'state', 'roles', 'presets'];
+const DEFAULT_KEYS = ['kind', 'permission_mode', 'tools', 'model_source', 'model'];
 const BOARD_KEYS = ['file', 'fields', 'status_enum', 'front_field', 'columns'];
 const ROLE_KEYS = [
   'id', 'kind', 'prompt', 'boot', 'tools', 'permission_mode', 'model', 'command', 'pin',
@@ -124,6 +136,14 @@ class Checker {
     return value;
   }
 
+  int(path: Path, value: unknown, fallback: number, min: number, max: number): number {
+    if (value === undefined) return fallback;
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+      this.fail(path, `must be a whole number from ${min} to ${max}`);
+    }
+    return value;
+  }
+
   list(path: Path, value: unknown, fallback: string[], pattern?: RegExp, what = 'string'): string[] {
     if (value === undefined) return fallback;
     if (!Array.isArray(value)) this.fail(path, 'must be a list');
@@ -181,12 +201,17 @@ export function parseWorkload(text: string, file: string): Workload {
   if (namePrefix !== '' && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$/.test(namePrefix)) {
     c.fail(['name_prefix'], 'must be up to 16 letters, digits, "-" or "_"');
   }
+  const activityHooks = c.bool(['activity_hooks'], top.activity_hooks, false);
+  // The limit is checked also while the log is off, so that turning it on cannot fail on it.
+  const logMaxKb = c.int(['output_log_max_kb'], top.output_log_max_kb, OUTPUT_LOG.defKb, OUTPUT_LOG.minKb, OUTPUT_LOG.maxKb);
+  const outputLog = c.bool(['output_log'], top.output_log, false) ? { maxKb: logMaxKb } : null;
 
   const d = top.defaults === undefined ? {} : c.keys(['defaults'], top.defaults, DEFAULT_KEYS);
   const defKind = c.oneOf<RoleKind>(['defaults', 'kind'], d.kind, ['claude', 'shell'], 'claude');
   const defMode = c.str(['defaults', 'permission_mode'], d.permission_mode, 'acceptEdits');
   if (!MODE.test(defMode)) c.fail(['defaults', 'permission_mode'], 'is not a permission mode name');
   const defTools = c.list(['defaults', 'tools'], d.tools, DEFAULT_TOOLS, TOOL, 'tool name');
+  const modelSource = d.model_source === undefined || d.model_source === null ? null : c.oneOf<ModelSource>(['defaults', 'model_source'], d.model_source, MODEL_SOURCES);
   const defModel = d.model === undefined || d.model === null ? null : c.str(['defaults', 'model'], d.model);
 
   let board: BoardSpec | null = null;
@@ -246,7 +271,7 @@ export function parseWorkload(text: string, file: string): Workload {
       if (command !== null) c.fail([...p, 'command'], 'applies to shell roles only (kind: shell)');
       if (prompt === null) c.fail(p, 'needs a prompt (for example `prompt: builtin:worker`)');
     }
-    const roleFronts = c.list([...p, 'fronts'], r.fronts, [], /^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/, 'front id');
+    const roleFronts = c.list([...p, 'fronts'], r.fronts, [], FRONT_ID, 'front id');
     const common = { base, kind, prompt, boot, tools, permissionMode: mode, model, command, pin };
     if (roleFronts.length === 0) {
       if (r.fronts !== undefined) c.fail([...p, 'fronts'], 'must not be empty');
@@ -289,7 +314,7 @@ export function parseWorkload(text: string, file: string): Workload {
     });
   }
 
-  const workload: Workload = { name, file, root, namePrefix, board, state, roles, fronts, presets };
+  const workload: Workload = { name, file, root, namePrefix, activityHooks, outputLog, modelSource, board, state, roles, fronts, presets };
   // Resolve every prompt and boot reference now, so a bad reference fails at load, not in a pane.
   for (const role of roles) {
     if (role.kind !== 'claude') continue;
@@ -344,6 +369,12 @@ function readRef(workload: Workload, ref: string, sub: string, ext: string, inli
   return ref;
 }
 
+/** Where a prompt or boot reference leads: the role library, a file beside the workload file, or the text itself. */
+export function refSource(workload: Workload, ref: string): 'builtin' | 'file' | 'inline' {
+  if (ref.startsWith('builtin:')) return 'builtin';
+  return !/\s/.test(ref) && existsSync(resolve(dirname(workload.file), ref)) ? 'file' : 'inline';
+}
+
 /** The rendered system prompt and boot turn of a Claude role. */
 export function renderRole(workload: Workload, role: RoleSpec): { prompt: string; boot: string | null } {
   const vars = templateVars(workload, role);
@@ -353,8 +384,11 @@ export function renderRole(workload: Workload, role: RoleSpec): { prompt: string
   return { prompt: prompt.trim(), boot: boot === null ? null : boot.trim() };
 }
 
-/** The argv a pane runs for a role. No shell is involved for Claude roles. */
-export function launchArgv(workload: Workload, role: RoleSpec, env: NodeJS.ProcessEnv = process.env): string[] {
+/**
+ * The argv a pane runs for a role. No shell is involved for Claude roles. `model` is the
+ * model the role starts with when that is not simply the role's own (see `chooseModel`).
+ */
+export function launchArgv(workload: Workload, role: RoleSpec, env: NodeJS.ProcessEnv = process.env, model: string | null = role.model): string[] {
   if (role.kind === 'shell') {
     // A login shell rebuilds PATH from the profile, so `wrk` is put back in front afterwards.
     const shell = env.SHELL || '/bin/sh';
@@ -369,7 +403,9 @@ export function launchArgv(workload: Workload, role: RoleSpec, env: NodeJS.Proce
     '--allowedTools', ...role.tools,
     '--append-system-prompt', prompt,
   ];
-  if (role.model) argv.push('--model', role.model);
+  // Hooks only: the settings files of the user and the project still apply.
+  if (workload.activityHooks) argv.push('--settings', JSON.stringify(hookSettings()));
+  if (model) argv.push('--model', model);
   if (boot) argv.push(boot);
   return argv;
 }

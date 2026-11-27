@@ -1,10 +1,24 @@
 // Cockpit state. The registry snapshot comes from the backend; everything else is view state.
 import { create } from 'zustand';
-import type { LifecycleResult, LifecycleVerb, NewTerminal, OtherTerminal, RoleView, ServerEvent, Snapshot, UiSettings, WorkloadView } from '../../shared/src/protocol.js';
+import type { LayoutSave } from '../../shared/src/layouthint.js';
+import type { NamedLayoutInfo } from '../../shared/src/namedlayouts.js';
+import type { FrontRemoved, LifecycleResult, LifecycleVerb, NewTerminal, OtherTerminal, RoleView, ServerEvent, ShortcutsView, Snapshot, TeamResult, UiSettings, WorkloadView } from '../../shared/src/protocol.js';
+import { defaultBindings, type Bindings } from '../../shared/src/shortcuts.js';
+import { baseOf } from '../../shared/src/fronts.js';
+import { teamQuestion, teamSummary } from '../../shared/src/team.js';
 import { api, openSocket } from './api.js';
 
-export interface MenuItem { label: string; run?: () => void; danger?: boolean; disabled?: boolean; separator?: boolean }
+/** An entry of the context menu. With `items` it opens a submenu beside it and has no `run` of its own. */
+export interface MenuItem { label: string; run?: () => void; danger?: boolean; disabled?: boolean; separator?: boolean; items?: MenuItem[] }
+/** The layouts saved under a name for one workload, as the bottom bar lists them. `error`: why the list could not be fetched. */
+export interface NamedLayouts { workload: string; items: NamedLayoutInfo[]; error: string | null }
+/** The open "Layouts" dialog: optionally with one layout's row already in a mode. */
+export interface LayoutsDialog { name?: string; mode?: 'rename' | 'update' | 'delete' }
 export interface Confirm { title: string; text: string; action: string; danger: boolean; run: () => void }
+/** A result that needs reading: what a team-wide action did role by role, when a part of it failed. */
+export interface Report { title: string; lines: { text: string; bad: boolean }[] }
+/** A team-wide action under way on a workload. `total` is null until the runner has said how many roles it takes. */
+export interface TeamRun { verb: LifecycleVerb; done: number; total: number | null }
 
 interface State {
   snapshot: Snapshot | null;
@@ -12,7 +26,14 @@ interface State {
   link: 'connecting' | 'live' | 'lost';
   activeWorkload: string | null;
   openPanels: string[];
+  /** Panels hidden from the shown workspace: not in the layout, but marked in the tree and put back where they were. */
+  hiddenPanels: string[];
   focusedPanel: string | null;
+  /** How the last save of the panel arrangement ended; the bottom bar shows it. */
+  layoutSave: LayoutSave;
+  /** The named layouts of the shown workload; null until they were asked for. */
+  namedLayouts: NamedLayouts | null;
+  layoutsDialog: LayoutsDialog | null;
   /** The assistant view (skills, config, help) covering the workspace, if any. */
   assist: string | null;
   /** The workload tree: `expandAll` lists every workload's rows, not only the shown one's; `folded` are the ones folded by hand. */
@@ -21,9 +42,20 @@ interface State {
   addingWorkload: boolean;
   menu: { x: number; y: number; items: MenuItem[] } | null;
   confirm: Confirm | null;
+  report: Report | null;
+  /** The team-wide actions under way, by workload. The tree marks the workload and holds its lifecycle entries back. */
+  team: Record<string, TeamRun>;
+  /** The "Add a front" dialog: the workload, and the role as the workload file writes it. */
+  addingFront: { workload: string; base: string } | null;
   toast: { text: string; bad: boolean } | null;
   /** Settings the browser needs, from the app settings files. */
   ui: UiSettings;
+  /** The keyboard shortcuts in force: the defaults until the backend has said what `shortcuts.yaml` changes. */
+  shortcuts: Bindings;
+  /** What is wrong in `shortcuts.yaml`; the Config page shows it. */
+  shortcutErrors: string[];
+  /** The command palette, when open: every entry, or the roles and terminals only. */
+  palette: 'all' | 'roles' | null;
   set: (patch: Partial<State>) => void;
 }
 
@@ -33,14 +65,24 @@ export const useStore = create<State>((set) => ({
   link: 'connecting',
   activeWorkload: null,
   openPanels: [],
+  hiddenPanels: [],
   focusedPanel: null,
+  layoutSave: { state: 'none' },
+  namedLayouts: null,
+  layoutsDialog: null,
   assist: null,
   tree: { expandAll: false, folded: [] },
   addingWorkload: false,
   menu: null,
   confirm: null,
+  report: null,
+  team: {},
+  addingFront: null,
   toast: null,
   ui: { terminal_font_size: 13, terminal_scrollback: 2000 },
+  shortcuts: defaultBindings(),
+  shortcutErrors: [],
+  palette: null,
   set: (patch) => set(patch),
 }));
 
@@ -65,6 +107,23 @@ export function toast(text: string, bad = false): void {
 /** Fetch the settings the browser needs. On failure the built-in values stay. */
 export function loadUi(): void {
   api.get<UiSettings>('/api/settings').then((ui) => store.setState({ ui }), () => undefined);
+}
+
+/**
+ * Fetch the keyboard shortcuts in force. Called at sign-in and after a save in the Config
+ * view, so a change counts without a reload. On failure the ones in force stay.
+ */
+export function loadShortcuts(): Promise<void> {
+  return api.get<ShortcutsView>('/api/shortcuts').then(
+    (view) => {
+      const was = store.getState().shortcutErrors;
+      store.setState({ shortcuts: view.bindings, shortcutErrors: view.errors });
+      if (view.errors.length > 0 && view.errors.join('\n') !== was.join('\n')) {
+        toast(`Keyboard shortcuts: ${view.errors[0]}${view.errors.length > 1 ? `\n(and ${view.errors.length - 1} more)` : ''}\nOpen Config › Keyboard shortcuts to correct the file.`, true);
+      }
+    },
+    () => undefined,
+  );
 }
 
 /** File and board panels listen for this to reload. */
@@ -96,11 +155,13 @@ export function connectEvents(): void {
     const ws = openSocket('/ws/events');
     ws.onopen = () => {
       delay = 500;
-      store.setState({ link: 'live' });
+      // The end of an action may have been missed while the link was down: no mark stays from before.
+      store.setState({ link: 'live', team: {} });
     };
     ws.onmessage = (msg) => {
       const event = JSON.parse(String(msg.data)) as ServerEvent;
       if (event.t === 'snapshot') applySnapshot(event.data);
+      else if (event.t === 'team') setTeam(event.workload, event.end ? null : { verb: event.verb, done: event.done, total: event.total });
       else window.dispatchEvent(new CustomEvent(CHANGED, { detail: event }));
     };
     ws.onclose = () => {
@@ -137,6 +198,59 @@ export function askLifecycle(verb: LifecycleVerb, workload: string, roles: strin
   });
 }
 
+function setTeam(workload: string, run: TeamRun | null): void {
+  const { [workload]: _was, ...rest } = store.getState().team;
+  store.setState({ team: run ? { ...rest, [workload]: run } : rest });
+}
+
+/**
+ * Ask, then start, restart or stop the whole team. The question names the workload and the
+ * roles it takes. While it runs the workload is marked in the tree; the mark is taken off
+ * when the answer arrives, whatever it is.
+ */
+export function askTeam(verb: LifecycleVerb, workload: WorkloadView): void {
+  const ask = teamQuestion(verb, workload.id, workload.roles);
+  store.setState({
+    menu: null,
+    confirm: {
+      title: ask.title, text: ask.text, action: ask.action, danger: ask.danger,
+      run: () => {
+        setTeam(workload.id, { verb, done: 0, total: null });
+        api.post<TeamResult>(`/api/workloads/${encodeURIComponent(workload.id)}/team`, { verb })
+          .then((result) => {
+            const sum = teamSummary(result);
+            if (sum.bad) store.setState({ report: { title: sum.text, lines: sum.lines } });
+            else toast(sum.text);
+          })
+          .catch((err: Error) => toast(`${ask.action} of ${workload.id} failed: ${err.message}`, true))
+          .finally(() => setTeam(workload.id, null));
+      },
+    },
+  });
+}
+
+/** Ask, then stop a front's role and take the front out of the workload file. `closePanel` closes its panel once it is gone. */
+export function askRemoveFront(workload: WorkloadView, role: RoleView, closePanel: () => void): void {
+  const base = baseOf(role);
+  const running = role.runtime !== 'missing';
+  store.setState({
+    menu: null,
+    confirm: {
+      title: `Remove front ${role.front} from ${base}?`,
+      text: (running ? `This first stops ${role.id} (its tmux session ends${role.kind === 'claude' ? ', and the agent loses its conversation context' : ''}), then takes` : `${role.id} is not running. This takes`)
+        + ` "${role.front}" out of the fronts of ${base} in ${workload.file}, so the role ${role.id} is gone from ${workload.id}. `
+        + 'Board tasks for the front, its files and its output log stay on disk. Agents that are running keep the list of fronts they were started with.',
+      action: 'Remove front',
+      danger: true,
+      run: () => {
+        api.post<FrontRemoved>(`/api/workloads/${encodeURIComponent(workload.id)}/fronts/remove`, { role: base, front: role.front })
+          .then((done) => { closePanel(); applySnapshot(done.snapshot); toast(`Removed front ${role.front}: ${done.role} is stopped and no longer in the workload file.`); })
+          .catch((err: Error) => toast(`Front not removed: ${err.message}`, true));
+      },
+    },
+  });
+}
+
 /** Start a shell under "Other terminals", then hand it to `open` (the dock opens its panel). No question: nothing is lost by it. */
 export function spinShell(open: (made: NewTerminal) => void): void {
   api.post<NewTerminal>('/api/terminals/new', {})
@@ -157,6 +271,26 @@ export function askRemoveOther(other: OtherTerminal, closePanel: () => void): vo
         api.post<Snapshot>('/api/terminals/remove', { terminalId: other.terminalId })
           .then((snapshot) => { closePanel(); applySnapshot(snapshot); toast(`Removed terminal ${other.session}.`); })
           .catch((err: Error) => toast(`Remove failed: ${err.message}`, true));
+      },
+    },
+  });
+}
+
+/** Ask, then delete a role's output log. `done` runs once it is gone (the log panel reads again). */
+export function askRemoveLog(workload: string, role: string, logging: boolean, done: () => void = () => undefined): void {
+  store.setState({
+    menu: null,
+    confirm: {
+      title: `Delete the output log of ${role}?`,
+      text: logging
+        ? `What ${role} printed so far is removed from the state folder and cannot be brought back. The role is still being logged: its log starts again, empty, from now.`
+        : `What ${role} printed is removed from the state folder and cannot be brought back. Nothing is stopped or started.`,
+      action: 'Delete log',
+      danger: true,
+      run: () => {
+        api.post<{ freed: number }>(`/api/workloads/${encodeURIComponent(workload)}/log/${encodeURIComponent(role)}/remove`, {})
+          .then(() => { toast(`Deleted the output log of ${role}.`); done(); })
+          .catch((err: Error) => toast(`Log not deleted: ${err.message}`, true));
       },
     },
   });

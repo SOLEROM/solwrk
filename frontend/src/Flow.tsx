@@ -94,6 +94,9 @@ function route(edges: FlowEdge[], boxes: Map<string, Box>): Line[] {
   });
 }
 
+/** In a turn (told by Claude's hooks), or printing right now (read from the terminal). */
+const inTurn = (role: RoleView | undefined): boolean => role?.runtime === 'up' && (role.activity === 'working' || role.activity === 'active');
+
 export function FlowPanel({ workload }: { workload: string }): React.ReactElement {
   const [flow, setFlow] = useState<FlowView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -167,10 +170,10 @@ export function FlowPanel({ workload }: { workload: string }): React.ReactElemen
     }
     if (n.kind === 'folder') return <tspan className="dim">{n.files} file{n.files === 1 ? '' : 's'} · {ago(n.changed, now)}</tspan>;
     if (role?.attention) return <tspan className="fs-needs">needs you: {clip(role.attention, 24)}</tspan>;
-    const state = !role ? 'not in the file' : role.runtime === 'up' ? (role.activity === 'active' ? 'working' : role.activity === 'quiet' ? 'quiet' : 'up') : role.runtime === 'exited' ? 'exited' : 'not started';
+    const state = !role ? 'not in the file' : role.runtime === 'up' ? (role.activity === 'unknown' ? 'up' : role.activity) : role.runtime === 'exited' ? 'exited' : 'not started';
     return (
       <>
-        <tspan className={role?.runtime === 'up' && role.activity === 'active' ? 'fs-done' : 'dim'}>{state}</tspan>
+        <tspan className={inTurn(role) ? 'fs-done' : 'dim'}>{state}</tspan>
         {n.tasks.slice(0, 2).map((t) => <tspan key={t.id} className={`fs-${t.status}`}> · {clip(t.id, 8)} {t.status}</tspan>)}
         {n.tasks.length > 2 && <tspan className="dim"> +{n.tasks.length - 2}</tspan>}
         {n.tasks.length === 0 && n.counts.done ? <tspan className="dim"> · {n.counts.done} done</tspan> : null}
@@ -208,7 +211,7 @@ export function FlowPanel({ workload }: { workload: string }): React.ReactElemen
           const role = roleOf(n);
           const can = n.kind !== 'human';
           return (
-            <g key={n.id} transform={`translate(${n.x},${n.y})`} className={`flow-node n-${n.kind} ${near(n.id) ? '' : 'faded'} ${can ? 'can' : ''} ${role?.runtime === 'up' && role.activity === 'active' ? 'working' : ''} ${fresh(n) ? 'fresh' : ''} ${role?.attention ? 'needs' : ''}`}
+            <g key={n.id} transform={`translate(${n.x},${n.y})`} className={`flow-node n-${n.kind} ${near(n.id) ? '' : 'faded'} ${can ? 'can' : ''} ${inTurn(role) ? 'working' : ''} ${fresh(n) ? 'fresh' : ''} ${role?.attention ? 'needs' : ''}`}
               onMouseEnter={() => setHover(n.id)} onMouseLeave={() => setHover(null)} onClick={() => open(n)}
               tabIndex={can ? 0 : undefined} role={can ? 'button' : undefined}
               onKeyDown={(e) => { if (can && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(n); } }}>

@@ -42,8 +42,8 @@ wrk down orchard                             # stop the team; files and the boar
 ```
 
 `wrk up` starts real Claude sessions, each with a boot turn. Agent names (`--name`) are the
-role ids, so do not run two workloads that both have a `mgr` unless one sets `name_prefix`
-(see "Not verified yet").
+role ids, so two workloads that both have a `mgr` cannot run together unless one sets
+`name_prefix`: `wrk up` refuses the second `mgr` (see "Checked with real Claude sessions").
 
 ## The workload file
 
@@ -51,10 +51,14 @@ role ids, so do not run two workloads that both have a `mgr` unless one sets `na
 name: orchard                      # workload id
 root: .                            # working directory of every role, relative to this file
 name_prefix: ""                    # optional; prepended to every agent --name
+activity_hooks: false              # true: agents report working / idle / needs you (see help)
+output_log: false                  # true: keep what each role prints in the state folder (see help)
+output_log_max_kb: 4096            # the most disk one role's log may take
 defaults:
   kind: claude                     # claude | shell
   permission_mode: acceptEdits     # must be one class for the whole team
   tools: [Bash, Read, Write, Edit, Grep, Glob]
+  model_source: claude             # or `local`: a model of the local model server (Ollama)
   model: null
 board:                             # optional task ledger (append-only JSON Lines)
   file: ops/board/queue.jsonl
@@ -117,11 +121,15 @@ wrk ls                               workload files under this directory, and kn
 wrk up      [workload] [roles…]      start missing roles (the default set if none named)
 wrk down    [workload] [roles…]      stop the named roles, or the whole workload
 wrk restart [workload] roles…        respawn roles in place
+wrk up|restart|down [workload] --all the whole team: start every role that is not running,
+                                     respawn or stop every role that has a session
 wrk attach  [workload] role          attach this terminal to a role
 wrk status  [workload]               the folded board, and each role: up / exited / missing
 wrk task ID key=value …              append a row to the board ledger
 wrk next [front]                     the top open, dependency-clear task
 wrk fold                             the folded board as JSON
+wrk task|next|fold --workload W …    the same on workload W (a file or a name), from any folder
+wrk logs    [workload] [roles…]      the output logs of the roles; --delete removes them
 wrk check   [workload]               validate a workload file
 wrk forget  [workload]               take a workload off the menu (the file stays)
 ```
@@ -153,17 +161,24 @@ It listens on `127.0.0.1` only (port 6009, from `.port`) and prints a sign-in li
 "Security").
 
 - **Tree (left).** Workloads and roles with a runtime dot (up, exited, not running) and an
-  activity word. Click a role to open or focus its terminal. Right-click a role or a
+  activity badge (`working`, `idle`, `needs you`) when the workload has `activity_hooks: true`,
+  otherwise an output-based word (`active`, `quiet`). Click a role to open or focus its terminal. Right-click a role or a
   workload for panel actions, layouts, and start / restart / stop, each behind a
   confirmation. Workloads appear by themselves once started with `wrk up`.
 - **Flow.** Under the roles of a workload, `flow` draws the team: who messages whom, who
   keeps the board, who uses which state folder. The links are read from the roles' prompts.
+- **Roles.** Beside it, `roles` shows how each role is defined: name, permission mode,
+  model, tools, and its boot turn and prompt with the variables filled in. Read-only.
 - **Workspace.** Drag tabs to split or stack; maximize from the role's right-click menu. Closing a
-  panel only detaches. A role that is not running shows a placeholder with "Start role…".
-- **Bottom bar.** Layout presets for the selected workload, and "Save layout" / "Load
-  saved". The last layout is restored on reload.
+  panel only detaches. "Hide panel" detaches too, marks the role as hidden in the tree, and a
+  click there puts the panel back where it was. A role that is not running shows a
+  placeholder with "Start role…" and "Hide panel".
+- **Bottom bar.** Layout presets for the selected workload, then the layouts you saved
+  under names of your own ("Save layout…"; apply, replace, rename and delete them there).
+  The last arrangement is restored on reload.
 - **Board and files.** Read-only: the folded ledger as a table, and the declared `state`
-  folders with Markdown rendered inert (no scripts, images or working links).
+  folders with Markdown rendered inert (no scripts, images or working links). A search box
+  in the files panel finds a word or a phrase in every state folder of the workload.
 - **Other terminals.** Any other session on the solWrk socket, and on sockets listed in the
   config file.
 - **Left menu.** One list: Workloads (with the tree), Skills, Config and Help. The last
@@ -172,6 +187,13 @@ It listens on `127.0.0.1` only (port 6009, from `.port`) and prints a sign-in li
 - **Skills.** Guided jobs for one Claude agent, one folder per skill in `skills/`. Set a
   skill's parameters and spin it: one Claude session in tmux, opened as a panel. The
   shipped skill `new-workload` interviews you and writes a checked `workload.yaml`.
+  Nine more work on a team that exists, and are started from **Skills** in a workload's
+  `⋯` menu: `add-role` (one more role), `plan-board` (an objective into board tasks),
+  `review-workload` (a read-only review beyond `wrk check`), `tune-prompt` (one role's
+  prompt, from evidence), `why-stuck` (why a role exited, hangs or keeps asking),
+  `groom-board` (stale claims and broken rows), `triage-findings` (duplicates,
+  contradictions, unfiled findings), `status-report` (a dated report) and `handoff` (a
+  note before `wrk down`). A role's menu starts `tune-prompt` and `why-stuck` for that role.
   See `help/guide/skills-view.md`.
 - **Config.** Every YAML file that configures solWrk, in three layers: General
   (`config/solwrk.yaml`, in git), Local (`~/.config/solwrk/`) and one file per workload.
@@ -183,7 +205,9 @@ It listens on `127.0.0.1` only (port 6009, from `.port`) and prints a sign-in li
   beside it. It covers the app's logic and every setting. Pages are read from disk each
   time, so editing one needs no build and no restart (rules in `help/reference/manual.md`).
 
-The mouse wheel scrolls tmux history. Hold Shift to select text.
+The mouse wheel scrolls tmux history. Hold Shift and drag to select text; it is copied when
+you release the button. "Copy screen" in a role's menu copies without Shift. A click on an
+`http(s)` address opens it in a new tab.
 
 Optional app settings, in two YAML files with the same keys: `config/solwrk.yaml` (general,
 in git, every host) and `~/.config/solwrk/config.yaml` (local, this host). A local number
@@ -244,6 +268,13 @@ A terminal endpoint is shell access. The backend therefore:
   config folder (never the token, never through a symlink), and a workload file it has
   already loaded, each checked before it is saved.
 
+One deliberate deviation from `plan0.md` §6 ("don't log terminal contents or secrets"),
+decided on 2026-11-26: a workload file may set `output_log: true`. Then everything its
+roles print is written to `~/.local/state/solwrk/logs/<workload>/<role>.log` (folders 0700,
+files 0600, capped per role by `output_log_max_kb`, newest output kept), to be read after
+`wrk down`. It is off by default; without the option nothing is piped and no file is
+written. A logged role is marked `log` in the cockpit. See the Security page of the manual.
+
 The sign-in link is printed to the terminal (and to the journal if you run the cockpit as
 a service), and stays in the browser history; treat both like a password.
 
@@ -255,7 +286,7 @@ runner/      the wrk CLI, the role prompt library (runner/roles), tmux.conf
 backend/     auth, session registry, PTY broker, lifecycle gateway, file views
 frontend/    tree, Dockview workspace, xterm.js terminals, board and file panels
 workloads/   examples: demo, orchard, docs-km
-tests/       unit and integration tests (real tmux on a throwaway socket)
+tests/       unit and integration tests (real tmux on a throwaway socket); tests/e2e: the browser suite
 install.sh   set up on a host        run.sh   start the cockpit
 deploy/      systemd user service: deploy/systemd/install.sh
 help/        the manual shown by the cockpit's Help view (Markdown)
@@ -276,24 +307,84 @@ Covers the board fold (including identical folds to the reference `board.sh`), t
 and its error messages, `wrk` against a real tmux server, and the backend: the auth gate,
 discovery, lifecycle validation, terminal input and output, memory under an output flood,
 file confinement, the manual (every page loads and every link between pages resolves), the
-config layers (what may be saved, what is refused, that the token is out of reach), and that stopping the backend leaves every role running. A fake `claude`
-stands in for the real one, so no agent is started.
+config layers (what may be saved, what is refused, that the token is out of reach), the output log (off: no pipe and no file; on: output lands in the file, the size limit holds, the route is behind the token and takes only ids), and that stopping the backend leaves every role running. A fake `claude`
+stands in for the real one, so no agent is started. `tests/no-host-paths.test.ts` fails when
+a file of the repository (tracked, or new and not ignored) carries a host path as a literal.
+
+`npm test` needs no browser. The cockpit itself, as a user meets it in the browser, is
+tested by a second suite:
+
+```
+npm run test:e2e                          # builds, then runs every spec in headless Chromium
+npx playwright test -c tests/e2e/playwright.config.ts 09-board      # one spec file, after a build
+npx playwright test -c tests/e2e/playwright.config.ts --headed      # watch it
+npx playwright show-trace tests/e2e/test-results/<test>/trace.zip   # what a failed test did
+```
+
+It is Playwright (`@playwright/test`, a dev dependency) with the Chromium that belongs to
+that version. If the browser is not on the host yet: `npx playwright install chromium`
+(it goes to `~/.cache/ms-playwright`, not into this folder). tmux must be installed.
+
+Each spec file under `tests/e2e/specs/` starts a cockpit of its own
+(`tests/e2e/support/cockpit.ts`): the built backend on a free port, with its own state
+folder, config folder and token, general settings file, tmux socket (`solwrk-e2e-…`), a
+scratch workload in a temporary folder, and the fake `claude`. All of it is in one folder
+under the system's temporary folder and is removed at the end; the tmux servers it started
+are ended, and no other. Your own cockpit, `~/.config/solwrk`, your layouts, the `solwrk`
+tmux socket and the workload files of this repository are never read or written. The
+build is the one exception: `npm run test:e2e` runs `npm run build`, as `npm test` runs
+the node build, so a cockpit served from this folder gets the new files.
+
+What the specs cover: sign-in and the refusals without the token; a terminal (open a
+role, type, see the output); the built-in layouts and their return after a reload; start,
+stop and restart from the menu, the exited strip; the find bar, a link click, copy on a
+Shift selection; hide and show a panel in its place; named layouts; notifications and the
+title count; the board's sort, filters and search; the search across the state folders;
+the output log; the team-wide actions and the fronts; the keyboard shortcuts, the
+palette, rebinding, and the keyboard drawings of the manual. The tests wait for
+conditions, never for a fixed time, and run one file at a time; a trace and a screenshot
+are kept for a failed test only, in `tests/e2e/test-results/` (not in git).
+
+Two things are set by hand where headless Chromium has no equivalent, and nowhere else:
+the notifications spec decides what `document.hasFocus()` answers, since a headless page
+is never "in the background", and wraps the browser's own `Notification` to write down
+what was shown.
+
+## Checked with real Claude sessions
+
+Run on this host on 2026-11-26 with Claude Code 2.1.332, two workloads on a throwaway tmux
+socket:
+
+- **`SendMessage` wakes an idle peer.** A role launched by `wrk` with `--name` and the
+  shared permission mode received a peer's message while idle and answered it.
+- **Two agents may not share a name.** With an `aa` in each of two running workloads,
+  `SendMessage(to="aa")` was not delivered: the tool answered "2 agents are named 'aa'"
+  and asked for a session ref. Names are shared by all Claude sessions of the user on the
+  host. So give every workload a `name_prefix`. `wrk up` and `wrk restart` refuse an agent whose
+  name already runs in another workload on the solWrk socket; sessions started outside
+  solWrk are not seen.
+- **Hooks.** A typed prompt and a peer's message both fire `UserPromptSubmit`; a tool call
+  fires `PreToolUse` and `PostToolUse` (`PostToolUseFailure` when refused or interrupted);
+  a permission or question dialog fires `PermissionRequest` at once and a `Notification`
+  about six seconds later; the end of a turn fires `Stop`. Esc in the middle of a turn
+  fires nothing. Activity hooks (`shared/src/activity.ts`) are built on exactly this.
 
 ## Not verified yet
 
-These need real Claude sessions on the target host and were not run:
-
-- that `SendMessage` wakes an idle peer launched this way (the reference relies on it);
-- whether two running workloads may both have an agent named `mgr` (if not, set
-  `name_prefix` in one of them);
-- behavior of Claude's full-screen UI in the cockpit beyond what tmux guarantees.
+- behavior of Claude's full-screen UI in the cockpit beyond what tmux guarantees;
+- the three checks above on any other Claude Code version.
 
 Differences from `plan1.md`:
 
-- The activity word in the tree is **output-based** (`active` = the pane printed in the
-  last few seconds), not from Claude hooks. Hook-based activity is not built.
+- Hook-based activity is opt-in per workload (`activity_hooks: true`). Without it the
+  activity word in the tree is **output-based** (`active` = the pane printed in the last
+  few seconds). The cockpit reads the hook files on each poll instead of watching them.
 - The tree is hand-written instead of React Arborist; the spec validator is hand-written
   instead of a schema library.
 - A mainBench dock and a Terminator view (plan Stage 4) are not built.
-- tmux 3.4 can fail to report a pane's exit code when the pane exits while other clients
-  connect; the role still shows as exited, without the code.
+- A tmux built with libutempter (the tmux 3.4 of Debian and Ubuntu) can miss the end of a
+  pane's process when the pane's terminal closes at the same moment: the pane is then dead
+  for tmux, with no exit code and no time of death, until another child of the tmux server
+  ends. `wrk` and the cockpit see that state and make tmux run one empty job, on whose end
+  tmux collects the process (`listPanes` in `shared/src/tmux.ts`); the exit code is then
+  there, and the time of death is the time of that collection.
