@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { ConfigDoc, NewWorkloadInfo } from '../../shared/src/protocol.js';
 import { api } from './api.js';
+import { HostBrowse } from './HostBrowse.js';
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 
@@ -15,6 +16,7 @@ export function NewWorkload({ onDone, onClose }: { onDone: (doc: ConfigDoc, crea
   const [file, setFile] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
 
   useEffect(() => {
     api.get<NewWorkloadInfo>('/api/config/new').then(
@@ -70,9 +72,19 @@ export function NewWorkload({ onDone, onClose }: { onDone: (doc: ConfigDoc, crea
         ) : (
           <>
             <label>Workload file
-              <input autoFocus spellCheck={false} value={file} onChange={(e) => { setFile(e.target.value); setError(null); }} placeholder="~/project/workload.yaml" />
+              <span className="file-row">
+                <input autoFocus spellCheck={false} value={file} onChange={(e) => { setFile(e.target.value); setError(null); }} placeholder="~/project/workload.yaml" />
+                <button type="button" onClick={() => setBrowsing((b) => !b)} aria-expanded={browsing}>Browse…</button>
+              </span>
             </label>
-            <p>A full path, or one that starts with <code>~/</code>. The file must load as a workload. It is listed, not copied or changed.</p>
+            {browsing && (
+              <HostBrowse
+                start={file.trim() ? file.trim().replace(/\/[^/]*$/, '') || '/' : ''}
+                onPick={(path) => { setFile(path); setError(null); setBrowsing(false); }}
+                onClose={() => setBrowsing(false)}
+              />
+            )}
+            <p>A full path, or one that starts with <code>~/</code>, or <b>Browse…</b> the files of this host. The file must load as a workload. It is listed, not copied or changed.</p>
           </>
         )}
         {error && <p className="bad" role="alert">{error}</p>}

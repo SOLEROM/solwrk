@@ -177,7 +177,7 @@ export function AssistPanel({ view }: { view: string }): React.ReactElement {
       <div className="assist-head">
         <b>{title}</b>
         {view === 'help' && <span className="dim">the solWrk manual</span>}
-        {view === 'config' && <span className="dim">app settings and workload files, as forms or as YAML</span>}
+        {view === 'config' && <span className="dim">app settings, as forms or as YAML</span>}
         {view === 'skills' && <span className="dim">guided jobs: set the parameters, then spin one Claude session</span>}
       </div>
       {view === 'help' ? <HelpPanel /> : view === 'config' ? <ConfigPanel /> : <SkillsPanel />}

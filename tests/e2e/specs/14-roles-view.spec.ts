@@ -1,5 +1,5 @@
 // The roles view: the definition of every role, from the tree and from the palette, with the
-// boot turn and the prompt filled in, and the way to the Config view.
+// boot turn and the prompt filled in, and the way to the workload's config panel.
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { useCockpit } from '../support/cockpit.js';
 import { signIn, tab, toast } from '../support/ui.js';
@@ -55,5 +55,5 @@ test('the palette opens the view, and Edit in Config leads to the workload file'
   await expect(tab(page, 'roles · e2e')).toBeVisible();
   await expect(toast(page)).toHaveCount(0);
   await panel(page).getByRole('button', { name: 'Edit in Config' }).click();
-  await expect(page.locator('.cfg-head .path')).toContainText('workload.yaml');
+  await expect(page.locator('.info-panel.wl-cfg .info-head .path')).toContainText('workload.yaml');
 });

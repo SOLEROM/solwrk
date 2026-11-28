@@ -1,19 +1,18 @@
-// The Config view: every YAML file that configures solWrk, in three layers, as a tree on
-// the left and an editor on the right. Each file can be edited as a form or as raw text;
-// both edit the same text, and the backend checks it before it is saved.
+// The Config view: the app settings (general and local layers) as a tree on the left and
+// an editor on the right. Each file can be edited as a form or as raw text; both edit the
+// same text, and the backend checks it before it is saved. Workload files have their own
+// panel (WorkloadConfig.tsx), opened from the workload's tree node.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ConfigDoc, ConfigEntry, ConfigLayer } from '../../shared/src/protocol.js';
 import { api } from './api.js';
-import { SettingsForm, WorkloadForm, type Apply } from './ConfigForms.js';
+import { ColorsForm, SettingsForm, type Apply } from './ConfigForms.js';
 import { ShortcutsForm } from './ShortcutsForm.js';
-import { NewWorkload } from './NewWorkload.js';
 import { loadShortcuts, loadUi, toast } from './store.js';
 import { parseYaml } from './yamledit.js';
 
 const LAYERS: { id: ConfigLayer; title: string; hint: string }[] = [
   { id: 'general', title: 'General', hint: 'the solWrk folder, kept in git' },
   { id: 'local', title: 'Local', hint: 'this host only' },
-  { id: 'workload', title: 'Workloads', hint: 'one file per team' },
 ];
 
 const keyOf = (e: { layer: string; id: string }): string => `${e.layer}\n${e.id}`;
@@ -33,6 +32,7 @@ let lastMode: 'form' | 'yaml' = 'form';
 const drafts = new Map<string, { text: string; sha: string | null }>();
 
 function about(doc: ConfigDoc): string {
+  if (doc.form === 'colors') return 'The cockpit palette. A saved change applies at once: the colors update in every open browser.';
   if (doc.layer === 'general') return 'The same on every host. A saved change applies at once, without a restart.';
   if (doc.layer === 'workload') return 'Read by `wrk` and the cockpit. Roles that are running keep their settings until they are restarted.';
   if (doc.form === 'shortcuts') return 'The keyboard shortcuts of the cockpit, on this host, the same in every browser. Only what differs from the defaults is written to the file. A saved change applies at once, without a reload.';
@@ -41,7 +41,7 @@ function about(doc: ConfigDoc): string {
 }
 
 /** Raw text with line numbers. Tab indents by two spaces. */
-function RawEditor({ text, onChange }: { text: string; onChange: (text: string) => void }): React.ReactElement {
+export function RawEditor({ text, onChange }: { text: string; onChange: (text: string) => void }): React.ReactElement {
   const gutter = useRef<HTMLPreElement>(null);
   const numbers = useMemo(() => Array.from({ length: text.split('\n').length }, (_, i) => i + 1).join('\n'), [text]);
   return (
@@ -72,7 +72,6 @@ export function ConfigPanel(): React.ReactElement {
   const [problem, setProblem] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [adding, setAdding] = useState(false);
 
   const loadTree = useCallback(() => {
     api.get<ConfigEntry[]>('/api/config/tree').then(
@@ -199,20 +198,10 @@ export function ConfigPanel(): React.ReactElement {
                   <span className="cfg-file">{e.path}</span>
                 </button>
               ))}
-              {layer.id === 'workload' && <button className="help-row cfg-new" onClick={() => setAdding(true)}>+ New workload…</button>}
             </div>
           );
         })}
       </nav>
-      {adding && (
-        <NewWorkload onClose={() => setAdding(false)} onDone={(made, created) => {
-          setAdding(false);
-          lastKey = keyOf(made);
-          setKey(lastKey);
-          loadTree();
-          toast(created ? `Created ${made.path}. Nothing is started: define its roles here, then start them from the Workloads menu.` : `Added ${made.path} to the list.`);
-        }} />
-      )}
       <div className="cfg-main">
         {docError && <div className="note bad">This file could not be loaded: {docError}</div>}
         {doc && (
@@ -236,8 +225,8 @@ export function ConfigPanel(): React.ReactElement {
               <div className="cfg-scroll">
                 {parsed?.error ? <div className="note bad">The text is not valid YAML ({parsed.error}). Correct it in the YAML view.</div>
                   : doc.form === 'shortcuts' ? <ShortcutsForm data={parsed?.data} apply={apply} />
-                  : doc.form === 'settings' ? <SettingsForm data={parsed?.data} inherited={doc.inherited} local={doc.layer === 'local'} apply={apply} stamp={`${doc.layer} ${doc.sha}`} />
-                    : <WorkloadForm data={parsed?.data} apply={apply} />}
+                  : doc.form === 'colors' ? <ColorsForm data={parsed?.data} apply={apply} />
+                  : <SettingsForm data={parsed?.data} inherited={doc.inherited} local={doc.layer === 'local'} apply={apply} stamp={`${doc.layer} ${doc.sha}`} />}
               </div>
             )}
           </>

@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // The cockpit backend: auth gate, session registry, PTY broker, lifecycle gateway and
 // read-only file views, on one loopback listener.
-import { existsSync, promises as fs } from 'node:fs';
+import { existsSync, readFileSync, promises as fs } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { parse } from 'yaml';
 import { isId } from '../../shared/src/ids.js';
 import { hideWorkloadFile, readMenu, setOpenWorkload } from '../../shared/src/known.js';
-import { ensureDir, repoRoot, stateDir } from '../../shared/src/paths.js';
+import { checkColors } from '../../shared/src/colors.js';
+import { ensureDir, generalColorsFile, repoRoot, stateDir } from '../../shared/src/paths.js';
 import type { Envelope, ServerEvent, UiSettings } from '../../shared/src/protocol.js';
 import { Auth, lanAddresses, loadOrCreateToken, WS_PROTOCOL } from './auth.js';
 import { Broker } from './broker.js';
@@ -19,7 +21,7 @@ import { configCheck, configDoc, configSave, configTree } from './configdocs.js'
 import { modelsView } from './models.js';
 import { shortcutsInForce } from './shortcuts.js';
 import { helpDoc, helpPages } from './help.js';
-import { addWorkload, createWorkload, newWorkloadInfo } from './newworkload.js';
+import { addWorkload, browseHost, createWorkload, newWorkloadInfo } from './newworkload.js';
 import { buildRoles } from '../../shared/src/roledefs.js';
 import { boardView, FileError, FileObserver, filesView, flowView, readFile } from './files.js';
 import { LifecycleError, runLifecycle, validateLifecycle } from './lifecycle.js';
@@ -106,7 +108,13 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
     });
     auth.setAllowedHosts(all(s.allowed_hosts, options.allowedHosts));
     frameAncestors = ["'self'", ...all(s.frame_ancestors, options.frameAncestors)].join(' ');
-    ui = { terminal_font_size: s.terminal_font_size, terminal_scrollback: s.terminal_scrollback };
+    let colors: Record<string, string> | undefined;
+    try {
+      const text = readFileSync(generalColorsFile(), 'utf8');
+      const { values } = checkColors(parse(text));
+      if (Object.keys(values).length > 0) colors = values;
+    } catch { /* file missing or unreadable: use defaults */ }
+    ui = { terminal_font_size: s.terminal_font_size, terminal_scrollback: s.terminal_scrollback, ...(colors ? { colors } : {}) };
   };
   applySettings();
 
@@ -213,6 +221,7 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
 
   // New workloads: create one from a starting point, or list a file that exists already.
   app.get('/api/config/new', async () => ok(newWorkloadInfo()));
+  app.get<{ Querystring: { dir?: unknown } }>('/api/config/browse', async (req) => ok(await browseHost(req.query.dir)));
   app.post<{ Body: { mode?: unknown; name?: unknown; dir?: unknown; template?: unknown; file?: unknown } | null }>('/api/config/workload', async (req) => {
     const file = req.body?.mode === 'add' ? await addWorkload(registry, req.body) : await createWorkload(registry, req.body);
     return ok(await configDoc(registry, 'workload', file));
@@ -253,6 +262,19 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
     const result = await busy.run(workload.file, teamLabel(verb, workload.name), () => runTeam(verb, workload, broadcast));
     await registry.refreshNow();
     return ok(result);
+  });
+  // Read the project again: the workload file whatever its timestamp, the tmux sessions, and
+  // the watches on the board and the state folders. Every open panel of the workload is told
+  // to load its content anew. Nothing is started, stopped or written.
+  app.post<{ Params: { id: string } }>('/api/workloads/:id/refresh', async (req) => {
+    const before = workloadOr404(req.params.id);
+    registry.forget(before.file);
+    const snapshot = await registry.refreshNow();
+    observer.sync(registry.workloads(), true);
+    const now = registry.workload(req.params.id) ?? before; // a file that no longer loads: its panels show that
+    const parts = [...new Set(['config', 'board', ...Object.keys(before.state), ...Object.keys(now.state)])];
+    for (const what of parts) broadcast({ t: 'changed', workload: req.params.id, what });
+    return ok(snapshot);
   });
   // A front more or less on a worker role: the workload file is changed as by a save in the
   // Config view, and the front's role is started after the write, or stopped before it.

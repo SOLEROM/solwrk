@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -797,6 +797,40 @@ describe('new workloads', () => {
   });
 });
 
+describe('browsing the host for a workload file', () => {
+  const browse = (d?: string): Promise<Res> => call('GET', `/api/config/browse${d === undefined ? '' : `?dir=${encodeURIComponent(d)}`}`);
+
+  it('lists folders first, then YAML files, without hidden entries or other files', async () => {
+    const root = join(dir, 'browse');
+    mkdirSync(join(root, 'sub'), { recursive: true });
+    mkdirSync(join(root, '.hidden'));
+    writeFileSync(join(root, 'b.yaml'), 'a: 1\n');
+    writeFileSync(join(root, 'A.yml'), 'a: 1\n');
+    writeFileSync(join(root, 'notes.txt'), 'x');
+    writeFileSync(join(root, '.secret.yaml'), 'x');
+    const res = await browse(root);
+    expect(res.status).toBe(200);
+    expect(res.json.data.dir).toBe(root);
+    expect(res.json.data.parent).toBe(dir);
+    expect(res.json.data.entries.map((e: any) => [e.name, e.folder])).toEqual([['sub', true], ['A.yml', false], ['b.yaml', false]]);
+    expect(res.json.data.entries[0].path).toBe(join(root, 'sub'));
+    expect(res.json.data.more).toBe(false);
+  });
+
+  it('starts at solWrk\'s own folder, goes home on ~, and refuses what is not a folder', async () => {
+    const start = await browse();
+    expect(start.status).toBe(200);
+    expect(start.json.data.entries.filter((e: any) => e.folder).map((e: any) => e.name)).toEqual(expect.arrayContaining(['backend', 'frontend', 'shared']));
+    expect((await browse('~')).json.data.dir).toBe('~');
+    expect((await browse('/')).json.data.parent).toBeNull();
+    expect((await browse(join(dir, 'no-such'))).status).toBe(404);
+    expect((await browse('relative/path')).status).toBe(400);
+    writeFileSync(join(dir, 'afile.yaml'), 'a: 1\n');
+    expect((await browse(join(dir, 'afile.yaml'))).status).toBe(400);
+    expect((await call('GET', '/api/config/browse', { auth: false })).status).toBe(401);
+  });
+});
+
 describe('the menu of workloads', () => {
   const ids = async (from = call): Promise<string[]> => (await from('GET', '/api/workloads')).json.data.workloads.map((w: any) => w.id);
   const remove = (path: string): Promise<Res> => call('POST', '/api/workloads/remove', { body: { file: path } });
@@ -862,6 +896,45 @@ describe('the menu of workloads', () => {
       port = was;
       await again.close();
     }
+  });
+});
+
+describe('refreshing a workload', () => {
+  const demo = async (res?: Res): Promise<any> => (res ?? await call('GET', '/api/workloads')).json.data.workloads.find((w: any) => w.id === 'demo');
+
+  it('reads the workload file again whatever its timestamp, and tells the open panels to reload', async () => {
+    const text = readFileSync(file, 'utf8');
+    const stamp = new Date(Math.floor(statSync(file).mtimeMs / 1000) * 1000); // whole seconds: utimes keeps no more on every file system
+    const events = socketTo('/ws/events');
+    const changed: string[] = [];
+    events.on('message', (data) => { const e = JSON.parse(String(data)); if (e.t === 'changed' && e.workload === 'demo') changed.push(e.what); });
+    await new Promise((r) => events.on('open', r));
+    try {
+      utimesSync(file, stamp, stamp);
+      await call('POST', '/api/workloads/demo/refresh', { body: {} });
+      changed.length = 0;
+      // A change that keeps the file's timestamp (a restore, a copy with -p) is not seen by the poll.
+      writeFileSync(file, `${text.trimEnd()}\n  - id: refreshed\n    kind: shell\n`);
+      utimesSync(file, stamp, stamp);
+      await sleep(700);
+      expect((await demo()).roles.map((r: any) => r.id)).not.toContain('refreshed');
+
+      const done = await call('POST', '/api/workloads/demo/refresh', { body: {} });
+      expect(done.status).toBe(200);
+      const view = await demo(done);
+      expect(view.roles.map((r: any) => r.id)).toContain('refreshed');
+      await until(() => changed.includes('config') && changed.includes('board'));
+      for (const s of view.state) expect(changed).toContain(s.key);
+    } finally {
+      events.close();
+      writeFileSync(file, text);
+      await call('POST', '/api/workloads/demo/refresh', { body: {} });
+    }
+    expect((await demo()).roles.map((r: any) => r.id)).not.toContain('refreshed');
+  });
+
+  it('answers 404 for a workload that is not loaded', async () => {
+    expect((await call('POST', '/api/workloads/nope/refresh', { body: {} })).status).toBe(404);
   });
 });
 

@@ -51,24 +51,22 @@ function Field({ param, value, onChange }: { param: SkillParam; value: SkillValu
   );
 }
 
-function Card({ skill, runtime, selected, onOpen }: { skill: SkillView; runtime: Runtime; selected: boolean; onOpen: () => void }): React.ReactElement {
+function SkillRow({ skill, runtime, selected, onOpen }: { skill: SkillView; runtime: Runtime; selected: boolean; onOpen: () => void }): React.ReactElement {
   return (
-    <button role="tab" aria-selected={selected} className={`skill-card ${selected ? 'sel' : ''} ${skill.error ? 'bad' : ''}`} onClick={onOpen} title={skill.path}>
-      <span className="skill-top">
+    <tr role="tab" aria-selected={selected} className={`skill-row ${selected ? 'sel' : ''} ${skill.error ? 'bad' : ''}`} onClick={onOpen} title={skill.path}>
+      <td className="skill-cell-name">
         <span className={`dot ${runtime}`} />
         <b>{skill.name}</b>
         {drafts.has(skill.id) && <span className="cfg-dot" title="Values not saved"> ●</span>}
-      </span>
-      <span className="skill-text">{skill.error ? 'This skill does not load.' : firstSentence(skill.description)}</span>
-      <span className="skill-pills">
-        {skill.error ? <span className="tag warn">invalid</span> : (
-          <>
-            <span className={`tag ${runtime === 'up' ? 'run' : ''}`}>{RUN_TEXT[runtime]}</span>
-            <span className="tag">{skill.params.length} parameter{skill.params.length === 1 ? '' : 's'}</span>
-          </>
-        )}
-      </span>
-    </button>
+      </td>
+      <td className="skill-cell-desc">{skill.error ? 'This skill does not load.' : firstSentence(skill.description)}</td>
+      <td className="skill-cell-status">
+        {skill.error ? <span className="tag warn">invalid</span> : <span className={`tag ${runtime === 'up' ? 'run' : ''}`}>{RUN_TEXT[runtime]}</span>}
+      </td>
+      <td className="skill-cell-params">
+        {!skill.error && <span className="tag">{skill.params.length} param{skill.params.length === 1 ? '' : 's'}</span>}
+      </td>
+    </tr>
   );
 }
 
@@ -187,7 +185,12 @@ export function SkillsPanel(): React.ReactElement {
       {skills?.length === 0 && <div className="note">No skill yet. A skill is a folder in <code>skills/</code> of the solWrk folder with a <code>SKILL.md</code> in it; see Help &gt; Skills.</div>}
       {skills && skills.length > 0 && (
         <div className="skill-strip" role="tablist" aria-label="Skills">
-          {skills.map((s) => <Card key={s.id} skill={s} runtime={runtimeOf(s)} selected={s.id === id} onOpen={() => setId(s.id)} />)}
+          <table className="board skill-table">
+            <thead><tr><th>Skill</th><th>Description</th><th>Status</th><th>Params</th></tr></thead>
+            <tbody>
+              {skills.map((s) => <SkillRow key={s.id} skill={s} runtime={runtimeOf(s)} selected={s.id === id} onOpen={() => setId(s.id)} />)}
+            </tbody>
+          </table>
         </div>
       )}
       {docError && <div className="note bad">This skill could not be loaded: {docError}</div>}

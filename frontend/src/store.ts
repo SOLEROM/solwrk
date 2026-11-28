@@ -104,9 +104,18 @@ export function toast(text: string, bad = false): void {
   toastTimer = window.setTimeout(() => store.setState({ toast: null }), bad ? 9000 : 4000);
 }
 
+import { COLOR_FIELDS } from '../../shared/src/colors.js';
+
+function applyColors(colors?: Record<string, string>): void {
+  const root = document.documentElement;
+  for (const f of COLOR_FIELDS) {
+    root.style.setProperty(f.cssVar, colors?.[f.key] ?? f.def);
+  }
+}
+
 /** Fetch the settings the browser needs. On failure the built-in values stay. */
 export function loadUi(): void {
-  api.get<UiSettings>('/api/settings').then((ui) => store.setState({ ui }), () => undefined);
+  api.get<UiSettings>('/api/settings').then((ui) => { store.setState({ ui }); applyColors(ui.colors); }, () => undefined);
 }
 
 /**

@@ -4,8 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RoleDef, RolesView, RoleView } from '../../shared/src/protocol.js';
 import { api } from './api.js';
-import { showConfigFile } from './Config.js';
-import { openTerminal, selectView } from './dock.js';
+import { openTerminal, openWorkloadConfig } from './dock.js';
+import { useChanged } from './panels.js';
 import { renderMarkdown } from './markdown.js';
 import { useStore } from './store.js';
 
@@ -94,6 +94,7 @@ export function RolesPanel({ workload }: { workload: string }): React.ReactEleme
     );
   }, [workload]);
   useEffect(reload, [reload, shape]);
+  useChanged(workload, 'config', reload); // the workload's Refresh button
 
   if (error) return <div className="info-panel"><div className="note bad">{error}</div></div>;
   if (!view) return <div className="info-panel"><div className="note">loading…</div></div>;
@@ -104,7 +105,7 @@ export function RolesPanel({ workload }: { workload: string }): React.ReactEleme
   const toggle = (id: string): void => setOpen((was) => { const next = new Set(was); if (!next.delete(id)) next.add(id); return next; });
   const allOpen = view.roles.every((r) => r.prompt === null || open.has(r.id));
   const goTo = (id: string): void => document.getElementById(`role-def-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  const edit = (): void => { showConfigFile('workload', view.file); selectView('config'); };
+  const edit = (): void => openWorkloadConfig(workload);
 
   return (
     <div className="info-panel roles">

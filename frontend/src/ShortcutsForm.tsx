@@ -10,6 +10,7 @@ import {
   type Bindings, type Command, type RecordProblem,
 } from '../../shared/src/shortcuts.js';
 import type { Apply } from './ConfigForms.js';
+import { FormShell, Section } from './ConfigShell.js';
 import { selectView } from './dock.js';
 import { showHelpPage } from './Help.js';
 import { Keys } from './Keys.js';
@@ -151,9 +152,8 @@ export function ShortcutsForm({ data, apply }: { data: unknown; apply: Apply }):
   const shown = COMMANDS.filter((command) => word === '' || `${command.title} ${command.id} ${command.group} ${(bindings[command.id] ?? []).join(' ')}`.toLowerCase().includes(word));
   const changed = COMMANDS.filter((command) => isChanged(bindings, command.id)).length;
   return (
-    <div className="cfg-form sc-form">
+    <FormShell className="sc-form" search={{ value: filter, onChange: setFilter, placeholder: 'Filter: a command or a combo' }}>
       <div className="sc-top">
-        <input type="search" aria-label="Filter the commands" placeholder="Filter: a command or a combo" spellCheck={false} value={filter} onChange={(e) => setFilter(e.target.value)} />
         <span className="dim">{changed === 0 ? 'All commands are on their defaults.' : `${changed} command${changed === 1 ? '' : 's'} changed.`}</span>
         <span className="spacer" />
         <button onClick={() => { showHelpPage('guide/shortcuts.md'); selectView('help'); }} title="The manual page with the keyboard drawings of the defaults and the reason for each one">Keyboard drawings</button>
@@ -168,8 +168,7 @@ export function ShortcutsForm({ data, apply }: { data: unknown; apply: Apply }):
         const list = shown.filter((command) => command.group === group);
         if (list.length === 0) return null;
         return (
-          <section key={group} className="cfg-section">
-            <h3>{group}</h3>
+          <Section key={group} title={group}>
             {list.map((command) => (
               <CommandRow key={command.id} command={command} bindings={bindings} recording={recording}
                 onRecord={(add) => setRecording({ id: command.id, add, held: '', problem: null, combo: null })}
@@ -177,10 +176,10 @@ export function ShortcutsForm({ data, apply }: { data: unknown; apply: Apply }):
                 onTake={() => { if (recording?.combo && recording.problem?.owner) give(recording, recording.combo, recording.problem.owner); }}
                 onCancel={() => setRecording(null)} />
             ))}
-          </section>
+          </Section>
         );
       })}
       {shown.length === 0 && <div className="note">No command matches “{filter}”.</div>}
-    </div>
+    </FormShell>
   );
 }

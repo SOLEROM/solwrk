@@ -13,6 +13,7 @@ import { FlowPanel } from './Flow.js';
 import { RolesPanel } from './Roles.js';
 import { LogPanel } from './OutputLog.js';
 import { BoardPanel, FilesPanel } from './panels.js';
+import { WorkloadConfigPanel } from './WorkloadConfig.js';
 import { roleByTerminal, store, toast, whenActiveGone } from './store.js';
 import { acquire, release, whenHideAsked, whenLogAsked } from './terminals.js';
 
@@ -112,6 +113,7 @@ export function mountDock(container: HTMLElement): void {
       if (options.name === 'roles') return reactRenderer((p) => createElement(RolesPanel, { workload: p.workload }));
       if (options.name === 'files') return reactRenderer((p) => createElement(FilesPanel, { workload: p.workload, root: p.root }));
       if (options.name === 'log') return reactRenderer((p) => createElement(LogPanel, { workload: p.workload, role: p.role }));
+      if (options.name === 'wlcfg') return reactRenderer((p) => createElement(WorkloadConfigPanel, { workload: p.workload }));
       if (options.name === 'assist') return reactRenderer(() => createElement('div'));
       return terminalRenderer(options.id);
     },
@@ -320,6 +322,9 @@ export const openFlow = (workload: string, place: Place = null): void =>
 /** The roles of a workload as they are defined. */
 export const openRoles = (workload: string, place: Place = null): void =>
   add(`roles:${workload}`, 'roles', `roles · ${workload}`, { workload }, place);
+/** The workload's own config file, as a form or as YAML. */
+export const openWorkloadConfig = (workload: string, place: Place = null): void =>
+  add(`wlcfg:${workload}`, 'wlcfg', `config · ${workload}`, { workload }, place);
 /** A role's output log, read-only. From the role's own panel it opens as a tab beside it. */
 export const openLog = (workload: string, role: string, place: Place = null): void =>
   add(`log:${workload}/${role}`, 'log', `log · ${role}`, { workload, role }, place);

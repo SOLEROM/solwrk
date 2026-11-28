@@ -29,7 +29,19 @@ text, so you can change between them at any time.
   so that the default applies again.
 - **YAML**: the file as text, with line numbers. Tab indents by two spaces.
 
-A list field takes one entry per line.
+A form shows the keys in sections, one card per section. A workload file has one card
+for each role inside the **Roles** section.
+
+- The **list at the left** of the form names the sections, each with the number of its
+  settings, and the roles of a workload file. Select an entry to go to that card. The
+  list marks the card you are at.
+- The **search field** above the list keeps the settings whose label, key or description
+  has the text you type, and hides the rest. A section whose title matches stays whole,
+  and so does a role whose id matches. Clear the field to see everything again.
+- In a narrow panel the list is not shown; the search field stays, above the form.
+
+A list field takes one entry per line. A field for a long text, like the boot turn of a
+role, uses the width of its card and can be made taller at its lower right corner.
 
 A **model** field is a list of the models you can choose. Which models it offers depends
 on the **model source**:
@@ -133,7 +145,11 @@ Nothing is overwritten: if a folder of that name is already there, or a workload
 that name is already listed, the dialog says so and creates nothing.
 
 **Add an existing file** lists a workload file that is already on this machine. Give its
-full path. The file must load as a workload. It is not copied or changed.
+full path, or press **Browse…** to pick it: the picker walks the folders of the machine
+solWrk runs on (not the one your browser runs on), starting at the folder of the path
+already typed, or at the folder solWrk runs from. It shows subfolders and `.yaml`/`.yml` files;
+hidden ones are left out. **↑** goes up a folder, **solWrk** goes back to solWrk's folder, **~** goes home, and clicking a file
+puts its path in the field. The file must load as a workload. It is not copied or changed.
 
 A workload created or added here stays in the menu, also when it is not running. It is
 remembered in the same list as a workload started with `wrk up`. `wrk forget` takes it

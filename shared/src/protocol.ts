@@ -165,7 +165,7 @@ export interface HelpDoc { path: string; title: string; text: string }
 /** The three places configuration lives: the solWrk folder, this host, and each workload file. */
 export type ConfigLayer = 'general' | 'local' | 'workload';
 /** Which form fits a file: the app settings, a workload file, the keyboard shortcuts, or none (raw YAML only). */
-export type ConfigForm = 'settings' | 'workload' | 'shortcuts' | null;
+export type ConfigForm = 'settings' | 'workload' | 'shortcuts' | 'colors' | null;
 export interface ConfigEntry {
   layer: ConfigLayer;
   /** general: `solwrk.yaml`; local: the file name; workload: the workload file's full path. */
@@ -187,10 +187,16 @@ export interface ConfigDoc extends ConfigEntry {
 }
 /** What the "New workload" dialog offers: the default folder and the starting points. */
 export interface NewWorkloadInfo { dir: string; templates: { id: string; label: string; desc: string }[] }
+/** One folder of the host, as the file picker of the New workload dialog shows it: subfolders and YAML files, hidden ones left out. */
+export interface BrowseView { dir: string; parent: string | null; entries: { name: string; path: string; folder: boolean }[]; more: boolean }
 /** The settings the browser itself needs. */
 /** The keyboard shortcuts in force: every command id with its combos, and what was wrong in `shortcuts.yaml` (those entries are not used). */
 export interface ShortcutsView { bindings: Record<string, string[]>; errors: string[] }
-export interface UiSettings { terminal_font_size: number; terminal_scrollback: number }
+export interface UiSettings {
+  terminal_font_size: number;
+  terminal_scrollback: number;
+  colors?: Record<string, string>;
+}
 /** A skill: a folder under skills/ whose SKILL.md declares these parameters in its front matter. */
 export type SkillParamType = 'text' | 'number' | 'bool' | 'choice' | 'path';
 export type SkillValue = string | number | boolean;

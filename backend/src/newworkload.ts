@@ -3,10 +3,11 @@
 // starting point below; nothing existing is ever overwritten.
 import { promises as fs } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isId } from '../../shared/src/ids.js';
 import { rememberWorkloadFile } from '../../shared/src/known.js';
-import type { NewWorkloadInfo } from '../../shared/src/protocol.js';
+import { repoRoot } from '../../shared/src/paths.js';
+import type { BrowseView, NewWorkloadInfo } from '../../shared/src/protocol.js';
 import { loadWorkload, parseWorkload } from '../../shared/src/spec.js';
 import { newWorkloadDir } from './config.js';
 import { editableWorkload, shown } from './configdocs.js';
@@ -40,6 +41,40 @@ function typedPath(value: unknown, what: string): string {
   const path = text === '~' || text.startsWith('~/') ? join(homedir(), text.slice(1)) : text;
   if (!isAbsolute(path)) throw new FileError(`${what} must be a full path, or start with ~/`);
   return resolve(path);
+}
+
+const MAX_BROWSE = 1000; // entries of one folder sent to the picker
+
+/** One folder of the host for the file picker: subfolders and .yaml/.yml files, sorted,
+ *  hidden entries left out. Names only; no file is opened. Without a folder: solWrk's own folder. */
+export async function browseHost(value: unknown): Promise<BrowseView> {
+  const dir = value === undefined || value === '' ? repoRoot() : typedPath(value, 'the folder');
+  let real: string;
+  try {
+    real = await fs.realpath(dir);
+  } catch {
+    throw new FileError('no such folder', 404);
+  }
+  if (!(await fs.stat(real)).isDirectory()) throw new FileError('not a folder');
+  let found;
+  try {
+    found = await fs.readdir(real, { withFileTypes: true });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    throw new FileError(code === 'EACCES' ? 'this folder cannot be read' : `this folder cannot be listed (${code ?? 'error'})`, code === 'EACCES' ? 403 : 500);
+  }
+  const entries: BrowseView['entries'] = [];
+  for (const entry of found) {
+    if (entry.name.startsWith('.')) continue;
+    const path = join(real, entry.name);
+    let folder = entry.isDirectory();
+    if (entry.isSymbolicLink()) folder = (await fs.stat(path).catch(() => null))?.isDirectory() ?? false;
+    if (folder || /\.ya?ml$/i.test(entry.name)) entries.push({ name: entry.name, path: shown(path, true), folder });
+  }
+  entries.sort((a, b) => Number(b.folder) - Number(a.folder) || a.name.localeCompare(b.name));
+  const parent = dirname(real);
+  const typeable = (p: string): string => (p === homedir() ? '~' : shown(p, true));
+  return { dir: typeable(real), parent: parent === real ? null : typeable(parent), entries: entries.slice(0, MAX_BROWSE), more: entries.length > MAX_BROWSE };
 }
 
 export function newWorkloadInfo(): NewWorkloadInfo {

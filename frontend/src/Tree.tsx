@@ -9,7 +9,7 @@ import { teamBadge, teamTargets, teamWord } from '../../shared/src/team.js';
 import { uptimeNote, workloadRunState } from '../../shared/src/runstate.js';
 import { api } from './api.js';
 import { copyText } from './clipboard.js';
-import { applyPreset, closePanel, hidePanel, openBoard, openFiles, openFlow, openLog, openRoles, openTerminal, switchWorkload, toggleMaximize } from './dock.js';
+import { applyPreset, closePanel, focusPanel, hidePanel, openBoard, openFiles, openFlow, openLog, openRoles, openTerminal, openWorkloadConfig, switchWorkload, toggleMaximize } from './dock.js';
 import { NewWorkload } from './NewWorkload.js';
 import { useChanged } from './panels.js';
 import { startWorkloadSkill } from './skillstart.js';
@@ -49,7 +49,7 @@ export function copyScreen(terminalId: string, name: string): void {
 function roleMenu(workload: WorkloadView, role: RoleView, isOpen: boolean, isHidden: boolean): MenuItem[] {
   const life = (verb: 'up' | 'down' | 'restart') => () => askLifecycle(verb, workload.id, [role.id], role.id);
   return [
-    { label: isOpen ? 'Focus panel' : isHidden ? 'Show panel (where it was)' : 'Open panel', run: () => openTerminal(role.terminalId, role.id) },
+    { label: isOpen ? 'Focus panel' : isHidden ? 'Show panel (where it was)' : 'Open panel', run: () => { openTerminal(role.terminalId, role.id); focusPanel(role.terminalId); } },
     { label: 'Hide panel (keeps its place)', run: () => hidePanel(role.terminalId), disabled: !isOpen },
     { label: 'Maximize / restore', run: () => toggleMaximize(role.terminalId), disabled: !isOpen },
     { label: 'Close panel (detach only)', run: () => closePanel(role.terminalId), disabled: !isOpen },
@@ -83,6 +83,19 @@ function frontItems(workload: WorkloadView, role: RoleView): MenuItem[] {
   ];
 }
 
+/** Read the workload's project again (file, sessions, board, state folders) and show what is there now. */
+function refreshWorkload(workload: WorkloadView): Promise<void> {
+  return api.post<Snapshot>(`/api/workloads/${workload.id}/refresh`, {}).then(
+    (snapshot) => {
+      applySnapshot(snapshot);
+      const now = snapshot.workloads.find((w) => w.id === workload.id);
+      if (now) toast(`Refreshed ${workload.id}: the workload file, the sessions and the project files were read again.`);
+      else toast(`${workload.file} does not load as ${workload.id} any more. See the menu for the reason.`, true);
+    },
+    (e: Error) => toast(`Not refreshed: ${e.message}`, true),
+  );
+}
+
 function workloadMenu(workload: WorkloadView): MenuItem[] {
   const up = workload.roles.filter((r) => r.runtime !== 'missing').length;
   const busy = workload.id in useStore.getState().team; // one team-wide action at a time
@@ -98,6 +111,7 @@ function workloadMenu(workload: WorkloadView): MenuItem[] {
       label: teamWord(verb).menu, danger: verb !== 'up', disabled: busy || teamTargets(verb, workload.roles).length === 0, run: () => askTeam(verb, workload),
     })),
     { label: '', separator: true },
+    { label: 'Refresh', run: () => void refreshWorkload(workload) },
     // Not lifecycle actions: each entry of the submenu spins a skill for this workload. None starts or stops a role.
     { label: SKILLS_MENU_LABEL, items: WORKLOAD_SKILLS.map((entry) => ({ label: entry.label, run: () => startWorkloadSkill(entry, workload) })) },
     { label: '', separator: true },
@@ -130,7 +144,7 @@ function RoleRow({ workload, role }: { workload: WorkloadView; role: RoleView })
     <div
       className={`row role ${focused ? 'focused' : ''} ${isHidden ? 'hidden-panel' : ''} ${role.runtime} ${role.attention ? 'attention' : ''}`}
       data-testid={`role-${role.id}`} data-runtime={role.runtime}
-      onClick={() => void switchWorkload(workload.id).then(() => openTerminal(role.terminalId, role.id))}
+      onClick={() => void switchWorkload(workload.id).then(() => { openTerminal(role.terminalId, role.id); focusPanel(role.terminalId); })}
       onContextMenu={(e) => showMenu(e, roleMenu(workload, role, isOpen, isHidden))}
       onMouseEnter={() => redraw((n) => n + 1)}
       title={[what, since, role.logging && LOGGED_HINT, isHidden && 'Panel hidden: click to show it where it was.'].filter(Boolean).join('\n')}
@@ -188,6 +202,7 @@ function WorkloadNode({ workload }: { workload: WorkloadView }): React.ReactElem
     workload.outputLog ? `output_log is on in the workload file (at most ${workload.outputLog.maxKb} kB per role): a role is logged from its next start.`
       : 'output_log is off in the workload file now: a logged role stays logged until it is restarted or stopped.',
   ].filter(Boolean).join('\n');
+  const [refreshing, setRefreshing] = useState(false);
   const hasScribe = workload.roles.some((r) => r.id === 'scribe' && r.kind === 'claude');
   if (workload.error) {
     return (
@@ -216,6 +231,9 @@ function WorkloadNode({ workload }: { workload: WorkloadView }): React.ReactElem
         {(workload.outputLog || logged > 0) && <span className={`log-badge ${logged > 0 ? 'on' : ''}`} title={logNote}>log</span>}
         {team && <span className="team-badge" role="status" title="A team-wide action is under way. The lifecycle entries of this workload wait until it has ended.">{teamBadge(team.verb, team.done, team.total)}</span>}
         <span className={`count ${run.stopped ? 'stopped' : run.up ? 'some' : ''}`} title={run.stopped ? 'No role is running. Start roles from the ⋯ menu.' : undefined}>{run.label}</span>
+        <button className={`more refresh ${refreshing ? 'busy' : ''}`} data-testid={`workload-refresh-${workload.id}`} aria-label={`Refresh ${workload.id}`} disabled={refreshing}
+          title="Refresh: read the workload file, the sessions, the board and the state folders again. Nothing is started or stopped."
+          onClick={(e) => { e.stopPropagation(); setRefreshing(true); void refreshWorkload(workload).finally(() => setRefreshing(false)); }}>⟳</button>
         <button className="more" aria-label={`Layouts and lifecycle of ${workload.id}`} onClick={(e) => showMenu(e, workloadMenu(workload))} title="layouts and lifecycle">⋯</button>
       </div>
       {!closed && (
@@ -227,6 +245,9 @@ function WorkloadNode({ workload }: { workload: WorkloadView }): React.ReactElem
           </div>
           <div className="row leaf" data-testid={`roles-view-${workload.id}`} onClick={() => openRoles(workload.id)} title="How each role is defined: its parameters, its boot turn and its prompt">
             <span className="icon roles" /><span className="name">roles</span><span className="act">definitions</span>
+          </div>
+          <div className="row leaf" data-testid={`workload-config-${workload.id}`} onClick={() => openWorkloadConfig(workload.id)} title={`Edit ${workload.file}`}>
+            <span className="icon cfg" /><span className="name">config</span><span className="act">workload file</span>
           </div>
           {(workload.board || workload.state.length > 0) && <div className="sub">project files · read-only</div>}
           {workload.board && (
@@ -249,7 +270,7 @@ function WorkloadNode({ workload }: { workload: WorkloadView }): React.ReactElem
 
 function otherMenu(other: OtherTerminal, isOpen: boolean): MenuItem[] {
   return [
-    { label: isOpen ? 'Focus panel' : 'Open panel', run: () => openTerminal(other.terminalId, other.session) },
+    { label: isOpen ? 'Focus panel' : 'Open panel', run: () => { openTerminal(other.terminalId, other.session); focusPanel(other.terminalId); } },
     { label: 'Maximize / restore', run: () => toggleMaximize(other.terminalId), disabled: !isOpen },
     { label: 'Close panel (detach only)', run: () => closePanel(other.terminalId), disabled: !isOpen },
     { label: 'Copy screen', run: () => copyScreen(other.terminalId, other.session), disabled: !isOpen },
@@ -263,7 +284,7 @@ function OtherRow({ other }: { other: OtherTerminal }): React.ReactElement {
   const isOpen = useStore((s) => s.openPanels.includes(other.terminalId));
   const menu = (e: React.MouseEvent): void => showMenu(e, otherMenu(other, isOpen));
   return (
-    <div className="row role other" onClick={() => openTerminal(other.terminalId, other.session)} onContextMenu={menu} title={`tmux socket ${other.socket}`}>
+    <div className="row role other" onClick={() => { openTerminal(other.terminalId, other.session); focusPanel(other.terminalId); }} onContextMenu={menu} title={`tmux socket ${other.socket}`}>
       <span className={`dot ${other.runtime}`} />
       <span className="name">{other.session}</span>
       <span className="act">{other.command}</span>

@@ -30,9 +30,11 @@ const files = (page: Page): Locator => page.getByRole('navigation', { name: 'Con
 const main = (page: Page): Locator => page.locator('.cfg-main');
 /** The row of a form field, by the key shown beside its label. */
 const row = (scope: Locator, key: string): Locator => scope.locator('.cfg-row').filter({ has: scope.page().locator('.cfg-label code', { hasText: new RegExp(`^${key.replace('.', '\\.')}$`) }) });
-const save = async (page: Page): Promise<void> => {
-  await main(page).getByRole('button', { name: /^(Save|Create)$/ }).click();
-  await expect(main(page).locator('.cfg-head .tag.warn')).toHaveCount(0); // "not saved" is gone: the file is written
+/** The workload's own config panel, opened from its tree. */
+const wl = (page: Page): Locator => page.locator('.info-panel.wl-cfg');
+const save = async (page: Page, scope: Locator = main(page)): Promise<void> => {
+  await scope.getByRole('button', { name: /^(Save|Create)$/ }).click();
+  await expect(scope.locator('.cfg-head .tag.warn, .info-head .tag.warn')).toHaveCount(0); // "not saved" is gone: the file is written
   await expect(toast(page).last()).toContainText('Saved');
 };
 /** A picture for a person to look at, when SOLWRK_E2E_SHOTS names a folder. */
@@ -65,16 +67,17 @@ test('the app settings choose the source and the default local model; a workload
   expect(readFileSync(join(c.configDir, 'config.yaml'), 'utf8')).toBe(`model_source: local\nlocal_model_url: ${url}\nlocal_model: stub-coder:7b\n`);
 
   // The workload: the source in force is the app setting; the roles list the local models.
-  await files(page).locator('.cfg-workload').getByRole('button', { name: /^e2e/ }).click();
-  const defaults = row(main(page), 'defaults.model_source');
+  await railButton(page, 'Workloads').click();
+  await page.getByTestId('workload-config-e2e').click();
+  const defaults = row(wl(page), 'defaults.model_source');
   await expect(defaults.getByRole('combobox').locator('option')).toHaveText(['app setting (Local model)', 'Claude Code', 'Local model']);
-  await expect(row(main(page), 'defaults.model').getByRole('combobox').locator('option').first()).toHaveText('not set (stub-coder:7b, from the app settings)');
-  const mgr = main(page).locator('.cfg-card').filter({ has: page.locator('summary b', { hasText: /^mgr$/ }) });
+  await expect(row(wl(page), 'defaults.model').getByRole('combobox').locator('option').first()).toHaveText('not set (stub-coder:7b, from the app settings)');
+  const mgr = wl(page).locator('.cfg-card').filter({ has: page.locator('summary b', { hasText: /^mgr$/ }) });
   const mgrModel = row(mgr, 'model').getByRole('combobox');
   await expect(mgrModel.locator('option')).toContainText(['default (stub-coder:7b, from the app settings)', 'stub-big:31b', 'stub-coder:7b', 'Other…']);
   await mgrModel.selectOption('stub-big:31b');
   await shot(page, 'models-workload-local', defaults);
-  await save(page);
+  await save(page, wl(page));
   expect(readFileSync(c.file, 'utf8')).toContain('model: stub-big:31b');
 
   // Started now, each agent is Claude Code pointed at the local server, with its model.
@@ -89,11 +92,11 @@ test('the app settings choose the source and the default local model; a workload
   await expect(mgrModel.locator('option')).toContainText(['default (Claude\'s own default)', 'stub-big:31b', 'fable', 'opus', 'sonnet', 'haiku']);
   await mgrModel.selectOption('opus');
   // Other…: a name that is not in the list
-  const wrk = main(page).locator('.cfg-card').filter({ has: page.locator('summary b', { hasText: /^wrk$/ }) });
+  const wrk = wl(page).locator('.cfg-card').filter({ has: page.locator('summary b', { hasText: /^wrk$/ }) });
   await row(wrk, 'model').getByRole('combobox').selectOption({ label: 'Other… (type a name)' });
   await row(wrk, 'model').getByRole('textbox').fill('claude-opus-5-5');
   await shot(page, 'models-workload-claude', defaults);
-  await save(page);
+  await save(page, wl(page));
   const text = readFileSync(c.file, 'utf8');
   expect(text).toContain('model_source: claude');
   expect(text).toContain('model: opus');

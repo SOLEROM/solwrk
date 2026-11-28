@@ -139,8 +139,17 @@ Right-click a role for: Open, Focus or Show panel, **Hide panel**, Maximize / re
 **Copy attach command**, **Copy screen**, **Find in history**, **Open output log**, **Delete output log**, **Start role**, **Restart role**, **Stop role**, and the two skill entries
 **Tune this role's prompt…** (Claude roles) and **Why is this role stuck…**. A role that is one front of a worker role also has
 **Add a front to …** and **Remove front …** (see below). Right-click a workload, or click its
-`⋯` button, for the layouts, **Start all**, **Restart all**, **Stop all**, the **Skills** submenu
+`⋯` button, for the layouts, **Start all**, **Restart all**, **Stop all**, **Refresh**, the **Skills** submenu
 and **Remove from the menu**. Every start, restart and stop asks you to confirm first.
+
+The `⟳` button beside the `⋯` of a workload is **Refresh**. The cockpit follows the workload
+file, the tmux sessions, the board and the state folders by itself; Refresh is for the case
+that it missed something, for example a file that was put back with its old timestamp or a
+folder on a network drive. It reads the workload file and the sessions again, sets the
+watches on the board and the state folders anew, and makes every open panel of the workload
+(config, roles, flow, board, files) load its content again. It starts and stops nothing and
+writes nothing. A change in the config panel that you have not saved is dropped when the file
+on disk differs from the one it was based on.
 
 ### The whole team at once
 

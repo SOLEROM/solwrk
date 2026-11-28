@@ -1,10 +1,11 @@
 # The smallest useful team: one manager and one worker. Use it to try solWrk end to end.
 # The tasks only read the three small files in sample/, so a full run is cheap and harmless.
-name: demo
+name: demo1
 root: .
-name_prefix: "demo-"               # agents are `demo-mgr` and `demo-worker`, so they never
-                                   # collide with another team's `mgr` on the same host
-activity_hooks: true               # agents tell the cockpit: working / idle / needs you
+name_prefix: "demo-"
+  # agents are `demo-mgr` and `demo-worker`, so they never
+  # collide with another team's `mgr` on the same host
+activity_hooks: true # agents tell the cockpit: working / idle / needs you
 defaults:
   permission_mode: acceptEdits
   tools: [Bash, Read, Write, Edit, Grep, Glob]
@@ -24,8 +25,8 @@ roles:
   - id: worker
     prompt: prompts/worker.md
     boot: "BOOT: You are `{{name}}`, idle and ready. Do not start any work and do not poll. Say in one line that you are up, then wait for a dispatch from `{{mgr}}`."
-  - id: sh                         # a plain login shell in this folder; no Claude in it
+  - id: sh # a plain login shell in this folder; no Claude in it
     kind: shell
 presets:
-  - { name: "Side by side", layout: grid }
-  - { name: "Manager focus", layout: mgr-wide }
+  - {name: "Side by side", layout: grid}
+  - {name: "Manager focus", layout: mgr-wide}

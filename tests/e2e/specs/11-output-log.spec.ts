@@ -146,10 +146,9 @@ test('deleting a log asks first, and Cancel keeps it', async ({ page }) => {
 test('the Config form has the two rows of the output log, and saving them changes the workload file', async ({ page }) => {
   const c = cockpit.it;
   await signIn(page, c);
-  await railButton(page, 'Config').click();
-  await page.getByRole('navigation', { name: 'Configuration files' }).locator('.cfg-workload').getByRole('button', { name: /^e2e/ }).click();
-  const main = page.locator('.cfg-main');
-  await expect(main.locator('.cfg-head .path')).toContainText('workload.yaml');
+  await page.getByTestId('workload-config-e2e').click(); // the workload's own panel, from its tree
+  const main = page.locator('.info-panel.wl-cfg');
+  await expect(main.locator('.info-head .path')).toContainText('workload.yaml');
   const keep = main.getByLabel('Keep a log of what each role prints');
   const size = main.getByLabel('Output log size');
   await expect(keep).toBeChecked();
@@ -172,9 +171,9 @@ test('the Config form has the two rows of the output log, and saving them change
   await expect(workloadRow(page, 'e2e').locator('.log-badge')).toHaveAttribute('title', /at most 128 kB per role/);
 
   await keep.uncheck();
-  await expect(main.locator('.cfg-head .tag.warn')).toHaveText('not saved');
+  await expect(main.locator('.info-head .tag.warn')).toHaveText('not saved');
   await save.click();
-  await expect(main.locator('.cfg-head .tag.warn')).toHaveCount(0); // saved: the page shows the file as it is on disk
+  await expect(main.locator('.info-head .tag.warn')).toHaveCount(0); // saved: the page shows the file as it is on disk
   expect(c.readWorkload()).toMatch(/^output_log: false$/m);
   await railButton(page, 'Workloads').click();
   await expect(workloadRow(page, 'e2e').locator('.log-badge')).toHaveCount(0); // off, and nothing is logged

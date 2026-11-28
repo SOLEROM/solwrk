@@ -48,7 +48,9 @@ A terminal in a browser is shell access as your user. The cockpit is built aroun
 - **A new workload never replaces anything.** The Config view creates one new folder
   with one `workload.yaml`, written by solWrk from a fixed starting point. The name is
   checked, the parent folder must exist, and an existing folder is refused. Adding an
-  existing file only lists it, and only if it loads as a workload.
+  existing file only lists it, and only if it loads as a workload. Its **Browse…** picker
+  lists the names of subfolders and YAML files in a folder of the host; it opens no file.
+  It needs the token like every route, and gives nothing a shell from the token would not.
 - **A workload file decides what runs.** It holds the shell command of a shell role and
   the tools and permission mode of an agent. Whoever has the token can change it in the
   Config view. This gives no new power: the token already gives a shell.

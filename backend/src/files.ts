@@ -147,14 +147,15 @@ export class FileObserver {
 
   constructor(private readonly onChange: (workload: string, what: string) => void) {}
 
-  sync(workloads: Workload[]): void {
+  /** Watch what these workloads name. `again` sets the watches anew also when the list of paths is the same. */
+  sync(workloads: Workload[], again = false): void {
     const map: FileObserver['map'] = [];
     for (const w of workloads) {
       if (w.board) map.push({ prefix: w.board.file, workload: w.name, what: 'board' });
       for (const [key, v] of Object.entries(w.state)) map.push({ prefix: v.abs, workload: w.name, what: key });
     }
     const key = map.map((m) => m.prefix).sort().join('\n');
-    if (key === this.watchedKey) return;
+    if (key === this.watchedKey && !again) return;
     this.watchedKey = key;
     this.map = map;
     void this.watcher?.close();

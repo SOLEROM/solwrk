@@ -1,11 +1,13 @@
 // The Config view's forms: one for the app settings (general and local layer), one for a
-// workload file. A form never holds its own copy of the file: it shows the parsed YAML
+// workload file, one for the colors. The frame they share is in ConfigShell.tsx. A form never holds its own copy of the file: it shows the parsed YAML
 // text and turns every change into an edit of that text (see yamledit.ts).
 import { useEffect, useState } from 'react';
+import { COLOR_FIELDS } from '../../shared/src/colors.js';
 import { OUTPUT_LOG } from '../../shared/src/loglimits.js';
 import { MODEL_SOURCES, SOURCE_LABELS, type ModelSource } from '../../shared/src/models.js';
 import type { ModelsView } from '../../shared/src/protocol.js';
 import { SETTING_FIELDS, SETTING_GROUPS, type SettingField } from '../../shared/src/settings.js';
+import { FilterGroup, FormShell, Row, Section } from './ConfigShell.js';
 import { listProblem, ModelInput, modelOptions, unlisted, useModels } from './ModelPick.js';
 import { addAt, moveAt, renameKey, setAt, type Path } from './yamledit.js';
 
@@ -21,23 +23,6 @@ const splitLines = (text: string): string[] => text.split('\n').map((line) => li
 
 // ---- controls -------------------------------------------------------------------------
 
-function Row({ label, name, desc, set, onReset, warn, children }: {
-  label: string; name: string; desc?: React.ReactNode; set: boolean; onReset?: () => void; warn?: string | null; children: React.ReactNode;
-}): React.ReactElement {
-  return (
-    <div className={`cfg-row ${set ? 'set' : ''}`}>
-      <div className="cfg-label">
-        <b>{label}</b>
-        <code>{name}</code>
-        {set && onReset && <button className="cfg-reset" onClick={onReset} title="Remove this key from the file, so that the default applies">remove</button>}
-      </div>
-      {desc && <div className="cfg-desc">{desc}</div>}
-      {warn && <div className="cfg-desc warn">{warn}</div>}
-      <div className="cfg-control">{children}</div>
-    </div>
-  );
-}
-
 function TextInput({ value, onChange, placeholder, wide, label }: { value: unknown; onChange: (v: string | undefined) => void; placeholder?: string; wide?: boolean; label: string }): React.ReactElement {
   return <input type="text" className={wide ? 'wide' : ''} aria-label={label} spellCheck={false} value={shownText(value)} placeholder={placeholder}
     onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)} />;
@@ -45,7 +30,7 @@ function TextInput({ value, onChange, placeholder, wide, label }: { value: unkno
 
 function AreaInput({ value, onChange, placeholder, label }: { value: unknown; onChange: (v: string | undefined) => void; placeholder?: string; label: string }): React.ReactElement {
   const text = shownText(value);
-  return <textarea className="wide" aria-label={label} spellCheck={false} rows={Math.min(8, Math.max(2, text.split('\n').length, Math.ceil(text.length / 90)))} value={text}
+  return <textarea className="wide" aria-label={label} spellCheck={false} rows={Math.min(16, Math.max(3, text.split('\n').length, Math.ceil(text.length / 100)))} value={text}
     placeholder={placeholder} onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)} />;
 }
 
@@ -76,6 +61,18 @@ function ListInput({ items, onChange, placeholder, label }: { items: string[]; o
     }} />;
 }
 
+function ColorInput({ value, fallback, onChange, label }: { value: unknown; fallback: string; onChange: (v: string | undefined) => void; label: string }): React.ReactElement {
+  const current = typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
+  return (
+    <span className="cfg-color">
+      <input type="color" aria-label={label} value={current} onChange={(e) => onChange(e.target.value === fallback ? undefined : e.target.value)} />
+      <input type="text" aria-label={`${label} hex`} spellCheck={false} value={shownText(value)} placeholder={fallback}
+        onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)} />
+      {typeof value === 'string' && value !== fallback && <button className="cfg-reset" onClick={() => onChange(undefined)} title="Reset to default">reset</button>}
+    </span>
+  );
+}
+
 function SelectInput({ value, options, labels, fallback, onChange, label }: { value: unknown; options: readonly string[]; labels?: Record<string, string>; fallback: string; onChange: (v: string | undefined) => void; label: string }): React.ReactElement {
   const current = shownText(value);
   return (
@@ -104,16 +101,6 @@ function CommitInput({ value, onCommit, label }: { value: string; onCommit: (v: 
     onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />;
 }
 
-function Section({ title, desc, children }: { title: string; desc?: string; children: React.ReactNode }): React.ReactElement {
-  return (
-    <section className="cfg-section">
-      <h3>{title}</h3>
-      {desc && <p className="cfg-desc">{desc}</p>}
-      {children}
-    </section>
-  );
-}
-
 // ---- the app settings (general and local layer) ---------------------------------------
 
 type Inherited = Record<string, number | string | string[]> | null;
@@ -140,14 +127,14 @@ export function SettingsForm({ data, inherited, local, apply, stamp }: {
   const unknown = Object.keys(values).filter((k) => !SETTING_FIELDS.some((f) => f.key === k));
   const edit = (path: Path, value: unknown): void => apply((text) => setAt(text, path, value));
   return (
-    <div className="cfg-form">
+    <FormShell>
       {unknown.length > 0 && <div className="note bad">Not a known setting: {unknown.join(', ')}. Remove {unknown.length > 1 ? 'them' : 'it'} in the YAML view.</div>}
       {SETTING_GROUPS.map((group) => (
         <Section key={group} title={group}>
           {SETTING_FIELDS.filter((f) => f.group === group).map((f) => {
             const set = values[f.key] !== undefined;
             return (
-              <Row key={f.key} label={f.label} name={f.key} set={set} onReset={() => edit([f.key], undefined)}
+              <Row key={f.key} label={f.label} name={f.key} find={f.desc} set={set} onReset={() => edit([f.key], undefined)}
                 warn={f.type === 'text' && f.pick === 'local-model' ? listProblem(models, failed, 'local') ?? unlisted(models, 'local', values[f.key]) : null}
                 desc={<>{f.desc} <span className="dim">{inheritedNote(f, inherited, local, set)}</span></>}>
                 {f.type === 'path' ? <TextInput label={f.label} wide value={values[f.key]} placeholder={`for example ${f.example}`} onChange={(v) => edit([f.key], v)} />
@@ -164,7 +151,7 @@ export function SettingsForm({ data, inherited, local, apply, stamp }: {
           })}
         </Section>
       ))}
-    </div>
+    </FormShell>
   );
 }
 
@@ -204,7 +191,7 @@ function RoleCard({ role, index, count, defaults, apply, ctx }: { role: unknown;
   const row = (key: string, label: string, desc: string, control: React.ReactNode, warn: string | null = null): React.ReactNode =>
     show(key) && <Row label={label} name={key} desc={desc} set={has(key)} onReset={() => edit(key, undefined)} warn={misplaced(key) ?? warn}>{control}</Row>;
   return (
-    <details className="cfg-card" open>
+    <details className="cfg-card" open data-nav={shownText(role.id) || '(no id)'} data-nav-sub="">
       <summary>
         <b>{shownText(role.id) || '(no id)'}</b>
         <span className="tag">{kind}</span>
@@ -214,6 +201,7 @@ function RoleCard({ role, index, count, defaults, apply, ctx }: { role: unknown;
         <button disabled={index === count - 1} onClick={(e) => { e.preventDefault(); apply((t) => moveAt(t, ['roles'], index, 1)); }} title="Move down">↓</button>
         <button className="danger" disabled={count === 1} onClick={(e) => { e.preventDefault(); apply((t) => setAt(t, path, undefined)); }} title="Remove this role from the file">Remove</button>
       </summary>
+      <FilterGroup name={shownText(role.id)}>
       <Row label="Id" name="id" set desc="How the role is shown and addressed. With fronts, each role is id-front.">
         <TextInput label="Role id" value={role.id} onChange={(v) => edit('id', v ?? '')} />
       </Row>
@@ -249,6 +237,7 @@ function RoleCard({ role, index, count, defaults, apply, ctx }: { role: unknown;
       <Row label="Pinned" name="pin" set={has('pin')} onReset={() => edit('pin', undefined)}>
         <BoolInput label="Keep this role at the top of the tree" value={role.pin} fallback={false} onChange={(v) => edit('pin', v)} />
       </Row>
+      </FilterGroup>
     </details>
   );
 }
@@ -274,7 +263,7 @@ export function WorkloadForm({ data, apply }: { data: unknown; apply: Apply }): 
     </Row>
   );
   return (
-    <div className="cfg-form">
+    <FormShell>
       <Section title="Workload">
         {top('name', 'Name', 'The workload\'s id. It names the tmux sessions: changing it while roles run detaches them from the cockpit. Stop the workload first.', '')}
         {top('root', 'Root folder', 'Where the roles work, relative to this file.', '.')}
@@ -312,7 +301,7 @@ export function WorkloadForm({ data, apply }: { data: unknown; apply: Apply }): 
       </Section>
 
       <Section title="Task board" desc="The shared task ledger that `wrk task` writes and the board panel shows.">
-        <div className="cfg-row">
+        <div className="cfg-row cfg-bare">
           <BoolInput label="This workload has a board" value={board !== null} fallback={false}
             onChange={(on) => edit(['board'], on ? { file: 'board/queue.jsonl' } : undefined)} />
         </div>
@@ -329,7 +318,7 @@ export function WorkloadForm({ data, apply }: { data: unknown; apply: Apply }): 
         )}
       </Section>
 
-      <Section title="State folders" desc="Folders inside the root that the cockpit shows read-only. The key is also a prompt variable.">
+      <Section title="State folders" count={Object.keys(state).length} desc="Folders inside the root that the cockpit shows read-only. The key is also a prompt variable.">
         {Object.entries(state).map(([key, value]) => (
           <div key={key} className="cfg-pair">
             <CommitInput label="Key" value={key} onCommit={(to) => apply((t) => renameKey(t, ['state'], key, to))} />
@@ -337,10 +326,10 @@ export function WorkloadForm({ data, apply }: { data: unknown; apply: Apply }): 
             <button className="danger" onClick={() => edit(['state', key], undefined)} title="Remove this folder from the file">Remove</button>
           </div>
         ))}
-        <button onClick={() => { const key = freshName(Object.keys(state), 'folder'); edit(['state', key], key); }}>Add a folder</button>
+        <div className="cfg-actions"><button onClick={() => { const key = freshName(Object.keys(state), 'folder'); edit(['state', key], key); }}>Add a folder</button></div>
       </Section>
 
-      <Section title="Roles" desc="The terminals of this workload, in the order of the tree.">
+      <Section title="Roles" count={roles.length} desc="The terminals of this workload, in the order of the tree.">
         {!Array.isArray(data.roles) && data.roles !== undefined && <div className="note bad">roles is not a list. Correct it in the YAML view.</div>}
         {roles.map((role, i) => <RoleCard key={i} role={role} index={i} count={roles.length} defaults={defaults} apply={apply} ctx={ctx} />)}
         <div className="cfg-actions">
@@ -349,7 +338,7 @@ export function WorkloadForm({ data, apply }: { data: unknown; apply: Apply }): 
         </div>
       </Section>
 
-      <Section title="Layout presets" desc="The layout buttons in the cockpit's footer for this workload.">
+      <Section title="Layout presets" count={presets.length} desc="The layout buttons in the cockpit's footer for this workload.">
         {presets.map((preset, i) => (
           <div key={i} className="cfg-pair">
             <TextInput label="Preset name" value={asObj(preset).name} placeholder="name" onChange={(v) => edit(['presets', i, 'name'], v ?? '')} />
@@ -357,8 +346,33 @@ export function WorkloadForm({ data, apply }: { data: unknown; apply: Apply }): 
             <button className="danger" onClick={() => edit(presets.length === 1 ? ['presets'] : ['presets', i], undefined)} title="Remove this preset from the file">Remove</button>
           </div>
         ))}
-        <button onClick={() => apply((t) => addAt(t, ['presets'], { name: freshName(presets.map((p) => shownText(asObj(p).name)), 'Layout'), layout: 'grid' }))}>Add a preset</button>
+        <div className="cfg-actions"><button onClick={() => apply((t) => addAt(t, ['presets'], { name: freshName(presets.map((p) => shownText(asObj(p).name)), 'Layout'), layout: 'grid' }))}>Add a preset</button></div>
       </Section>
-    </div>
+    </FormShell>
+  );
+}
+
+// ---- the color palette (config/colors.yaml) -------------------------------------------
+
+export function ColorsForm({ data, apply }: { data: unknown; apply: Apply }): React.ReactElement {
+  if (data !== null && data !== undefined && !isObj(data)) return <div className="note bad">This file is not a mapping of color keys. Correct it in the YAML view.</div>;
+  const values = asObj(data);
+  const unknown = Object.keys(values).filter((k) => !COLOR_FIELDS.some((f) => f.key === k));
+  const edit = (key: string, value: unknown): void => apply((text) => setAt(text, [key], value));
+  return (
+    <FormShell>
+      {unknown.length > 0 && <div className="note bad">Not a known color: {unknown.join(', ')}. Remove {unknown.length > 1 ? 'them' : 'it'} in the YAML view.</div>}
+      <Section title="Colors" desc="The palette of the cockpit. A color that is not set here has its default.">
+      {COLOR_FIELDS.map((f) => {
+        const set = values[f.key] !== undefined;
+        return (
+          <Row key={f.key} label={f.label} name={f.key} find={f.desc} set={set} onReset={() => edit(f.key, undefined)}
+            desc={<>{f.desc} <span className="dim">Default: {f.def}</span></>}>
+            <ColorInput label={f.label} value={values[f.key]} fallback={f.def} onChange={(v) => edit(f.key, v)} />
+          </Row>
+        );
+      })}
+      </Section>
+    </FormShell>
   );
 }

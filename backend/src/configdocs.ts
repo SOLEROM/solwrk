@@ -9,7 +9,8 @@ import { promises as fs, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { LineCounter, parseDocument } from 'yaml';
-import { configDir, generalConfigFile, repoRoot, stateDir } from '../../shared/src/paths.js';
+import { checkColors } from '../../shared/src/colors.js';
+import { configDir, generalColorsFile, generalConfigFile, repoRoot, stateDir } from '../../shared/src/paths.js';
 import type { ConfigDoc, ConfigEntry, ConfigForm, ConfigLayer } from '../../shared/src/protocol.js';
 import { checkSettings, mergeSettings } from '../../shared/src/settings.js';
 import { checkShortcuts } from '../../shared/src/shortcuts.js';
@@ -20,6 +21,7 @@ import type { Registry } from './registry.js';
 
 const MAX_BYTES = 256 * 1024;
 const GENERAL_ID = 'solwrk.yaml';
+const GENERAL_COLORS = 'colors.yaml';
 const LOCAL_MAIN = 'config.yaml';
 /** The keyboard shortcuts: a file of this host, read by the cockpit (shared/src/shortcuts.ts has its format). */
 export const LOCAL_SHORTCUTS = 'shortcuts.yaml';
@@ -64,6 +66,7 @@ export function shown(file: string, typeable = false): string {
 function target(registry: Registry, layer: unknown, id: unknown): Target {
   if (typeof id !== 'string' || id === '' || id.length > 4096 || id.includes('\0')) throw new FileError('bad config id');
   if (layer === 'general') {
+    if (id === GENERAL_COLORS) return { layer, id, file: generalColorsFile(), form: 'colors', label: 'Color settings', mode: 0o644 };
     if (id !== GENERAL_ID) throw new FileError('unknown config file', 404);
     return { layer, id, file: generalConfigFile(), form: 'settings', label: 'App settings', mode: 0o644 };
   }
@@ -132,6 +135,10 @@ function problem(t: Target, text: string): string | null {
     const found = checkShortcuts(data).errors;
     return found.length > 0 ? found.join('\n') : null;
   }
+  if (t.form === 'colors') {
+    const { errors } = checkColors(data);
+    return errors.length > 0 ? errors.join('\n') : null;
+  }
   if (t.form !== 'settings') return null;
   const { errors } = checkSettings(data);
   return errors.length > 0 ? errors.join('\n') : null;
@@ -145,6 +152,7 @@ export async function configTree(registry: Registry): Promise<ConfigEntry[]> {
     out.push(entry(t, (await read(t).catch(() => null)) !== null, error));
   };
   await add('general', GENERAL_ID);
+  await add('general', GENERAL_COLORS);
   await add('local', LOCAL_MAIN);
   await add('local', LOCAL_SHORTCUTS);
   const names = await fs.readdir(configDir(), { withFileTypes: true }).catch(() => []);
