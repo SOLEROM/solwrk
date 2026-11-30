@@ -32,6 +32,12 @@ export interface RoleSpec {
   claudeCommand: string | null;
   pin: boolean;
   defaultUp: boolean;
+  /** How the role's terminal panel looks in the cockpit. Null: the cockpit's own look. */
+  titleSide: 'left' | 'right';
+  titleColor: string | null;
+  borderColor: string | null;
+  borderWidth: number | null;
+  bgcolor: string | null;
 }
 
 export interface BoardSpec {
@@ -76,6 +82,7 @@ const DEFAULT_KEYS = ['kind', 'permission_mode', 'tools', 'model_source', 'model
 const BOARD_KEYS = ['file', 'fields', 'status_enum', 'front_field', 'columns'];
 const ROLE_KEYS = [
   'id', 'kind', 'prompt', 'boot', 'tools', 'permission_mode', 'model', 'command', 'claude_command', 'pin',
+  'title_side', 'title_color', 'border_color', 'border_width', 'bgcolor',
   'fronts', 'default_up',
 ];
 const PRESET_KEYS = ['name', 'layout'];
@@ -88,6 +95,8 @@ const DEFAULT_STATUS = ['open', 'claimed', 'blocked', 'done', 'dropped'];
 const DEFAULT_COLUMNS = ['status', 'priority', 'target', 'objective', 'id', 'title'];
 const DEFAULT_TOOLS = ['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob'];
 const TOOL = /^[A-Za-z][A-Za-z0-9_]*(\([^)]*\))?$/;
+/** A color of a role's panel: `#rgb` or `#rrggbb`. It goes into the page's styles, so nothing else passes. */
+export const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const MODE = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 type Path = (string | number)[];
@@ -271,6 +280,17 @@ export function parseWorkload(text: string, file: string): Workload {
     const base = c.id([...p, 'id'], r.id);
     const kind = c.oneOf<RoleKind>([...p, 'kind'], r.kind, ['claude', 'shell'], defKind);
     const pin = c.bool([...p, 'pin'], r.pin, false);
+    const color = (key: string): string | null => {
+      if (r[key] === undefined || r[key] === null) return null;
+      const value = c.str([...p, key], r[key]);
+      if (!HEX_COLOR.test(value)) c.fail([...p, key], 'must be a hex color like "#58a6ff"');
+      return value;
+    };
+    const titleSide = c.oneOf<'left' | 'right'>([...p, 'title_side'], r.title_side, ['left', 'right'], 'right');
+    const titleColor = color('title_color');
+    const borderColor = color('border_color');
+    const borderWidth = r.border_width === undefined || r.border_width === null ? null : c.int([...p, 'border_width'], r.border_width, 1, 0, 5);
+    const bgcolor = color('bgcolor');
     const tools = c.list([...p, 'tools'], r.tools, defTools, TOOL, 'tool name');
     const mode = c.str([...p, 'permission_mode'], r.permission_mode, defMode);
     if (!MODE.test(mode)) c.fail([...p, 'permission_mode'], 'is not a permission mode name');
@@ -288,7 +308,7 @@ export function parseWorkload(text: string, file: string): Workload {
       if (prompt === null) c.fail(p, 'needs a prompt (for example `prompt: builtin:worker`)');
     }
     const roleFronts = c.list([...p, 'fronts'], r.fronts, [], FRONT_ID, 'front id');
-    const common = { base, kind, prompt, boot, tools, permissionMode: mode, model, command, claudeCommand: roleClaudeCommand, pin };
+    const common = { base, kind, prompt, boot, tools, permissionMode: mode, model, command, claudeCommand: roleClaudeCommand, pin, titleSide, titleColor, borderColor, borderWidth, bgcolor };
     if (roleFronts.length === 0) {
       if (r.fronts !== undefined) c.fail([...p, 'fronts'], 'must not be empty');
       const defaultUp = c.bool([...p, 'default_up'], r.default_up, true);

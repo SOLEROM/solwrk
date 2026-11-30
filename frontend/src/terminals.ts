@@ -51,16 +51,20 @@ export class TermSession {
   private readonly unsubscribe: () => void;
   private readonly observer: ResizeObserver;
 
+  private readonly titleLabel = document.createElement('div');
+  private styleKey = '';
+
   constructor(readonly id: string) {
     this.element.className = 'term-panel';
     this.element.dataset.testid = id; // the terminal id (`term:<workload>/<role>`), for the browser tests
     this.host.className = 'term-host';
     this.overlay.className = 'term-overlay';
+    this.titleLabel.className = 'term-title';
     this.strip.className = 'term-strip';
     this.strip.dataset.testid = 'exited-strip';
     this.strip.hidden = true;
     this.buildFindBar();
-    this.element.append(this.host, this.findBar, this.strip, this.overlay);
+    this.element.append(this.host, this.findBar, this.strip, this.overlay, this.titleLabel);
     this.term.loadAddon(this.fit);
     this.term.loadAddon(new WebLinksAddon((event, uri) => this.openLink(event, uri)));
     this.term.open(this.host);
@@ -225,11 +229,49 @@ export class TermSession {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 
+  private applyRoleStyle(): void {
+    const info = roleByTerminal(this.id);
+    if (!info) return;
+    const r = info.role;
+    const key = `${r.titleSide}|${r.titleColor ?? ''}|${r.borderColor ?? ''}|${r.borderWidth ?? ''}|${r.bgcolor ?? ''}|${r.name}`;
+    if (this.styleKey === key) return;
+    this.styleKey = key;
+    // title label with optional bgcolor dot
+    this.titleLabel.replaceChildren();
+    if (r.bgcolor) {
+      const dot = document.createElement('span');
+      dot.className = 'color-dot';
+      dot.style.background = r.bgcolor;
+      this.titleLabel.append(dot);
+    }
+    this.titleLabel.append(r.name);
+    this.titleLabel.style.left = r.titleSide === 'left' ? '10px' : '';
+    this.titleLabel.style.right = r.titleSide === 'left' ? 'auto' : '';
+    if (r.titleColor) this.titleLabel.style.color = r.titleColor;
+    else this.titleLabel.style.color = '';
+    // border
+    if (r.borderColor) this.element.style.borderColor = r.borderColor;
+    else this.element.style.borderColor = '';
+    if (r.borderWidth !== null) this.element.style.borderWidth = `${r.borderWidth}px`;
+    else this.element.style.borderWidth = '';
+    if (r.borderColor || r.borderWidth !== null) this.element.style.borderStyle = 'solid';
+    else this.element.style.borderStyle = '';
+    // background
+    if (r.bgcolor) {
+      this.element.style.background = r.bgcolor;
+      this.term.options.theme = { ...THEME, background: r.bgcolor };
+    } else {
+      this.element.style.background = '';
+      this.term.options.theme = THEME;
+    }
+  }
+
   /** Bring the connection and the overlay in line with what the registry reports. */
   private sync(): void {
     if (this.disposed) return;
     const runtime = this.runtime();
     if (runtime !== 'missing' && this.link === 'idle') this.connect();
+    this.applyRoleStyle();
     this.paint(runtime);
   }
 

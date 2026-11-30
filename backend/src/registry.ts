@@ -139,6 +139,7 @@ export class Registry extends EventEmitter {
           runtime, exitStatus: pane?.dead ? pane.exitStatus : null, ...paneTimes(pane), clients: pane?.clients ?? 0,
           activity: activityOf(pane, this.activeWithin), attention: null,
           logging: isLogging(pane), hasLog: outputLogSize(workload.name, role.id) !== null, terminalId,
+          titleSide: role.titleSide, titleColor: role.titleColor, borderColor: role.borderColor, borderWidth: role.borderWidth, bgcolor: role.bgcolor,
         };
       });
       // A Claude role that shows a question is waiting for the human: read its screen. With

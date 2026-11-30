@@ -217,6 +217,11 @@ of the same name.
 | `pin` | all | `true` keeps the role in the left column of the layouts. |
 | `fronts` | all | A list of fronts. The role becomes `<id>-<front>` for each. |
 | `default_up` | all | Without `fronts`: `true` or `false`, whether `wrk up` starts the role when no role is named (default `true`). With `fronts`: the list of fronts to start (default all). |
+| `title_side` | all | `left` or `right`: which side of the terminal panel the role name label appears on. Default `right`. |
+| `title_color` | all | Hex color (`"#rgb"` or `"#rrggbb"`, in quotes) for the role name label in the terminal panel, e.g. `"#58a6ff"`. |
+| `border_color` | all | Hex color for this panel's border in a layout, e.g. `"#3fb950"`. |
+| `border_width` | all | Thickness of this panel's border in px, a whole number from 0 to 5. Without it the panel has the cockpit's own border. |
+| `bgcolor` | all | Hex color for the background of this role's terminal panel, e.g. `"#1a1e26"`. Applies in every layout, and shows as a dot on the panel's tab. |
 
 A Claude key on a shell role, or `command` on a Claude role, is an error. Two roles with
 the same id are an error.

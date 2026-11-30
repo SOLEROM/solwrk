@@ -32,6 +32,12 @@ export interface RoleView {
   /** True when the role has an output log on disk, from this run or an earlier one. */
   hasLog: boolean;
   terminalId: string;
+  /** The look of the role's terminal panel, from the workload file. Null: the cockpit's own. */
+  titleSide: 'left' | 'right';
+  titleColor: string | null;
+  borderColor: string | null;
+  borderWidth: number | null;
+  bgcolor: string | null;
 }
 
 export interface WorkloadView {

@@ -132,6 +132,8 @@ describe('registry and lifecycle gateway', () => {
     const demo = res.json.data.workloads.find((w: any) => w.id === 'demo');
     expect(demo.roles.map((r: any) => r.runtime)).toEqual(['missing', 'missing', 'missing', 'missing', 'missing', 'missing']);
     expect(demo.roles[0]).toMatchObject({ id: 'mgr', pin: true, terminalId: 'term:demo/mgr', activity: 'unknown' });
+    expect(demo.roles[0]).toMatchObject({ titleSide: 'right', titleColor: null, borderColor: null, borderWidth: null, bgcolor: null });
+    expect(demo).toMatchObject({ base: 'demo', siblings: [] });
     const term = await openTerm('term:demo/sh');
     expect(await term.closed).toBe(4404);
     expect(tmuxRaw(socket, ['list-sessions']).trim()).toBe('');

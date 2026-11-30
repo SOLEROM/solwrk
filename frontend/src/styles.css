@@ -121,6 +121,9 @@ footer .hint { margin-left: 8px; font-size: 12px; color: var(--dim); white-space
 .term-overlay.full { display: flex; inset: 0; flex-direction: column; gap: 10px; align-items: center; justify-content: center; background: #0b0e13; z-index: 5; text-align: center; padding: 20px; }
 .term-overlay .buttons { display: flex; gap: 8px; }
 .term-overlay .big { font-size: 16px; color: var(--dim); } .term-overlay .dim { max-width: 360px; }
+.term-title { position: absolute; bottom: 40px; right: 10px; font-size: 11px; color: #7d8794; opacity: .7; pointer-events: none; z-index: 3; font-family: ui-monospace, Menlo, monospace; display: flex; align-items: center; gap: 4px; background: rgba(11,14,19,.75); padding: 1px 8px; border-radius: 3px; }
+.term-title .color-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; border: 1px solid rgba(255,255,255,.2); }
+.bgcolor-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; flex: none; }
 
 .info-panel { height: 100%; overflow: auto; background: var(--bg); }
 .info-panel.files { display: grid; grid-template-columns: minmax(150px, 30%) 1fr; overflow: hidden; }

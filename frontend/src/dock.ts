@@ -125,8 +125,25 @@ export function mountDock(container: HTMLElement): void {
     if (panel && info) panel.view.tab.element.title = [info.role.id, uptimeNote(info.role, Date.now())].filter(Boolean).join('\n');
   });
   const track = (): void => store.setState({ openPanels: dock!.panels.map((p) => p.id) });
+  // A role with a background color of its own shows it as a dot on its tab.
+  const updateTabDots = (): void => {
+    if (!dock) return;
+    for (const panel of dock.panels) {
+      const bg = roleByTerminal(panel.id)?.role.bgcolor ?? null;
+      const tab = panel.view.tab.element;
+      let dot = tab.querySelector<HTMLSpanElement>('.bgcolor-dot');
+      if (bg) {
+        if (!dot) { dot = document.createElement('span'); dot.className = 'bgcolor-dot'; tab.prepend(dot); }
+        dot.style.background = bg;
+      } else {
+        dot?.remove();
+      }
+    }
+  };
+  store.subscribe(updateTabDots);
   dock.onDidAddPanel((panel) => {
     track();
+    updateTabDots();
     // However it came back (a click, a preset), an open panel is not a hidden one.
     if (!restoring && hidden.some((h) => h.id === panel.id)) setHidden(hidden.filter((h) => h.id !== panel.id));
   });

@@ -64,6 +64,22 @@ describe('workload spec', () => {
     expect(() => parse(TEAM.replace('root: .', 'root: .\nbase: "no spaces"'))).toThrow(/:3: base /);
   });
 
+  it('reads how a role\'s panel looks, and takes only hex colors', () => {
+    const plain = parse(TEAM).roles[0];
+    expect(plain).toMatchObject({ titleSide: 'right', titleColor: null, borderColor: null, borderWidth: null, bgcolor: null });
+    const look = 'title_side: left, title_color: "#58a6ff", border_color: "#3f5", border_width: 3, bgcolor: "#1a1e26"';
+    const w = parse(TEAM.replace('kind: shell, command: "exec sh"', `kind: shell, command: "exec sh", ${look}`).replace('fronts: [alpha, beta]', 'fronts: [alpha, beta], bgcolor: "#000000"'));
+    expect(w.roles.find((r) => r.id === 'sh')).toMatchObject({ titleSide: 'left', titleColor: '#58a6ff', borderColor: '#3f5', borderWidth: 3, bgcolor: '#1a1e26' });
+    // every front of a role gets the look of the role
+    expect(w.roles.filter((r) => r.base === 'wrk').map((r) => r.bgcolor)).toEqual(['#000000', '#000000']);
+    const bad = (extra: string) => () => parse(`name: x\nroles: [{id: a, kind: shell, ${extra}}]\n`);
+    expect(bad('bgcolor: red')).toThrow(/bgcolor must be a hex color/);
+    expect(bad('title_color: "#12345"')).toThrow(/title_color must be a hex color/);
+    expect(bad('border_color: "#fff; background: url(x)"')).toThrow(/border_color must be a hex color/);
+    expect(bad('border_width: 6')).toThrow(/border_width/);
+    expect(bad('title_side: top')).toThrow(/title_side/);
+  });
+
   it('adds the activity hooks to a Claude role only when the workload asks for them', () => {
     const w = parse(TEAM.replace('root: .', 'root: .\nactivity_hooks: true'));
     expect(parse(TEAM).activityHooks).toBe(false);

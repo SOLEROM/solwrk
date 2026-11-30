@@ -239,6 +239,26 @@ function RoleCard({ role, index, count, defaults, apply, ctx }: { role: unknown;
       <Row label="Pinned" name="pin" set={has('pin')} onReset={() => edit('pin', undefined)}>
         <BoolInput label="Keep this role at the top of the tree" value={role.pin} fallback={false} onChange={(v) => edit('pin', v)} />
       </Row>
+      <Row label="Title side" name="title_side" set={has('title_side')} onReset={() => edit('title_side', undefined)}
+        desc="Which side of the panel the role title label appears on.">
+        <SelectInput label="Title side" value={role.title_side} options={['left', 'right'] as readonly string[]} fallback="default (right)" onChange={(v) => edit('title_side', v)} />
+      </Row>
+      <Row label="Title color" name="title_color" set={has('title_color')} onReset={() => edit('title_color', undefined)}
+        desc="The text color of the role title label in the panel.">
+        <ColorInput label="Title color" value={role.title_color} fallback="#7d8794" onChange={(v) => edit('title_color', v)} />
+      </Row>
+      <Row label="Border color" name="border_color" set={has('border_color')} onReset={() => edit('border_color', undefined)}
+        desc="The color of this panel's border in the layout.">
+        <ColorInput label="Border color" value={role.border_color} fallback="#2a323d" onChange={(v) => edit('border_color', v)} />
+      </Row>
+      <Row label="Border width" name="border_width" set={has('border_width')} onReset={() => edit('border_width', undefined)}
+        desc="The thickness of this panel's border in px (0 to 5).">
+        <NumberInput label="Border width" value={role.border_width} min={0} max={5} unit="px · 0 to 5" placeholder="1" onChange={(v) => edit('border_width', v)} />
+      </Row>
+      <Row label="Background color" name="bgcolor" set={has('bgcolor')} onReset={() => edit('bgcolor', undefined)}
+        desc="The background color of this role's terminal panel, the same in every layout.">
+        <ColorInput label="Background color" value={role.bgcolor} fallback="#0b0e13" onChange={(v) => edit('bgcolor', v)} />
+      </Row>
       </FilterGroup>
     </details>
   );
