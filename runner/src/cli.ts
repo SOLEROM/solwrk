@@ -16,6 +16,7 @@ import { launchArgv, loadWorkload, SpecError, type RoleSpec, type Workload } fro
 import { teamTargets } from '../../shared/src/team.js';
 import { newWorkloadDir } from '../../backend/src/config.js';
 import { skillDown, skillUp } from './skillops.js';
+import { roleFailed } from './failed.js';
 import { deleteLogs, down, findRoles, logStates, restart, roleStates, up, type RoleResult } from './ops.js';
 
 const HELP = `wrk — run a standing team of agents and shells from one workload.yaml
@@ -443,6 +444,9 @@ async function main(argv: string[]): Promise<number> {
       if (args.length !== 1) throw new UsageError('usage: wrk skill-launch NAME');
       return launchSkill(args[0]);
     }
+    case 'role-failed': // the StopFailure hook of a role; never fails and never prints (see failed.ts)
+      await roleFailed(args[0]).catch(() => undefined);
+      return 0;
     case 'launch': {
       if (args.length !== 2) throw new UsageError('usage: wrk launch WORKLOAD_FILE ROLE');
       return launch(loadWorkload(args[0]), args[1]);

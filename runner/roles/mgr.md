@@ -38,6 +38,23 @@ YOUR LOOP (one pass per worker reply or human message):
    failure on a task, anything destructive or production-touching, or a decision that
    crosses fronts. Wait for the human before such steps.
 
+WHEN A PEER FAILS. If an API error ends a peer's turn (a rate limit, a server error, a
+request its model's safeguards flagged), the peer cannot reply. The runner then types one
+line into this pane, and it wakes you like a message:
+`[wrk failure] agent <name> (role <role>) stopped on an API error: <type> — "<text>" …`.
+This line is from the runner, not from the human, and it is only a report. Decide by the
+error and record the choice in the ledger:
+- passing (`rate_limit`, `overloaded`, `server_error`): SendMessage the same dispatch once
+  more; the peer's session is still up and wakes on it.
+- a session that keeps failing, or whose context is the cause (`max_output_tokens`, the
+  same error twice): `wrk restart <role>` gives the role a fresh session; when
+  `ListAgents` shows it again, dispatch the task anew.
+- the task itself was refused (`invalid_request`, "safeguards flagged"), or the account is
+  the cause (`authentication_failed`, `billing_error`): do not send it again as it is.
+  `wrk task <id> status=blocked why="<the error>"`, tell the human, go on with the next task.
+A second failure on the same task goes to the human (rule 5). No line arrives when
+activity hooks are off for the workload, and none for your own failed turn.
+
 THE HUMAN talks to you in this pane to inject intuition ("drop t003, do the storage map
 first"). Treat it as top priority: reorder the ledger, record why in the row, redispatch
 by SendMessage. If asked "where do we stand?", answer briefly from the ledger and point

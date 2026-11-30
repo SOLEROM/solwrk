@@ -153,6 +153,7 @@ one line to `~/.local/state/solwrk/activity/<workload>/<role>.jsonl`:
 | `stop` | the turn ends (`Stop`, `StopFailure`) | `idle` |
 | `idle` | Claude has waited for input for a while (`Notification`, kind `idle_prompt`) | `idle` |
 | `end` | the session ends (`SessionEnd`) | the output-based word |
+| `fail` | an API error ended the turn or paused the session (see "When an agent stops on an API error") | `needs you`, with the error |
 
 The hooks cannot change what an agent does. The script does not read the prompt or the
 tool call, prints nothing, and always succeeds, so it cannot block a tool or add text to
@@ -161,6 +162,49 @@ a conversation. Messages between agents (`SendMessage`) do not depend on it.
 The file is started afresh each time the role starts, and removed when the role is
 started with hooks off. A role started before you turned the hooks on reports nothing
 until you restart it; until then the cockpit shows the output-based word.
+
+### When an agent stops on an API error
+
+A manager dispatches a task with `SendMessage` and waits for the reply. If an API error
+stops the worker (a rate limit, a server error, a request its model's safeguards flagged),
+no reply comes. With activity hooks on, the runner catches this and tells the manager.
+
+Two signals are caught:
+
+| What Claude does | Hook | Error in the report |
+|------------------|------|---------------------|
+| ends the turn on the error | `StopFailure` | Claude's error type: `rate_limit`, `overloaded`, `server_error`, `invalid_request`, `authentication_failed`, `billing_error`, `max_output_tokens`, … |
+| pauses the session at the dialog "Session paused" (an interactive session whose request the safeguards flagged, or a usage limit) | `Notification`, kind `permission_prompt`, message "Session paused" | `session_paused`, with the reason read from the role's screen |
+
+Both run `wrk role-failed`, which does two things:
+
+1. It appends a `fail` line with the error to the role's activity file. The cockpit marks
+   the role `needs you` with the error until the role's next turn starts.
+2. It types one line into the terminal of the role `mgr` and presses Enter, which wakes
+   the manager like any prompt:
+
+   ```
+   [wrk failure] agent demo-worker (role worker) stopped on an API error: session_paused — "Fable 5.2's safeguards flagged this message. …". Its session is paused at a dialog and it will not reply. Decide: `wrk restart worker` and send it a task (a changed one, if the task was the cause), or skip the task and record why.
+   ```
+
+The manager decides. The built-in manager prompt (`builtin:mgr`) and the demo's tell it
+how: send the task again after a passing error, `wrk restart <role>` for a session that
+keeps failing or is paused, or record the task as `blocked` and go on when the request
+itself was refused. A manager prompt of your own needs the same paragraph; copy it from
+`runner/roles/mgr.md` ("WHEN A PEER FAILS").
+
+Limits:
+
+- The report goes to the role with the id `mgr`, whoever sent the task. A workload without
+  a `mgr` role, and a failure of the manager itself, are only marked in the cockpit.
+- The line is typed into the manager's terminal. If you are typing there at that moment,
+  it lands in your text.
+- A paused session stays at its dialog until you answer it or the role is restarted.
+- Without activity hooks nothing is caught.
+
+`SOLWRK_LIVE=1 npx vitest run tests/failure.live.test.ts` checks all of this with real
+sessions: a helper on Fable 5.2 gets a task its safeguards flag, and a Haiku manager must
+wake and record the task as blocked. It uses your Claude login and costs about one dollar.
 
 ## Output log
 

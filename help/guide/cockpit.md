@@ -122,7 +122,7 @@ With activity hooks, each agent reports its own state, and the tree shows a badg
 |-------|---------|
 | `working` | The agent is in a turn: it got a prompt from you or a message from a peer, and has not finished. |
 | `idle` | The agent finished its turn and waits for a prompt or a message. |
-| `needs you` (red, blinking) | The agent waits for your answer: a permission, a plan approval or a question. |
+| `needs you` (red, blinking) | The agent waits for your answer: a permission, a plan approval or a question. Also shown, with the error in the tooltip, when an API error stopped the agent; the manager is told too (see [When an agent stops on an API error](../reference/workload-file.md#when-an-agent-stops-on-an-api-error)). |
 
 Without activity hooks, and for shell roles, the tree shows a plain word taken from
 terminal output: `active` means the terminal printed something in the last few seconds,

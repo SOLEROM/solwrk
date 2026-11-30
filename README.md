@@ -370,6 +370,15 @@ socket:
   about six seconds later; the end of a turn fires `Stop`. Esc in the middle of a turn
   fires nothing. Activity hooks (`shared/src/activity.ts`) are built on exactly this.
 
+- **API errors.** Checked on 2026-11-30 with a request that Fable 5.2's safeguards flag.
+  Headless (`claude -p`), the turn ends with `StopFailure`: `error` is `invalid_request`
+  and `last_assistant_message` holds "API Error: Fable 5.2's safeguards flagged this
+  message …". In an interactive session no `StopFailure` fires: the dialog "Session
+  paused" opens, and about ten seconds later a `Notification` (`permission_prompt`,
+  message "Session paused"). `wrk role-failed` takes both and tells the manager
+  (help: workload file, "When an agent stops on an API error"). The live test is
+  `SOLWRK_LIVE=1 npx vitest run tests/failure.live.test.ts`.
+
 ## Not verified yet
 
 - behavior of Claude's full-screen UI in the cockpit beyond what tmux guarantees;
