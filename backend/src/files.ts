@@ -20,7 +20,7 @@ export class FileError extends Error {
   }
 }
 
-export function boardView(workload: Workload): BoardView {
+export function boardView(workload: Workload, siblings: Workload[] = []): BoardView {
   if (!workload.board) throw new FileError('this workload has no board', 404);
   let fold: ReturnType<typeof foldFile> = { rows: [], malformed: 0, lines: 0, skipped: [] };
   let mtime: number | null = null;
@@ -29,16 +29,20 @@ export function boardView(workload: Workload): BoardView {
     mtime = statSync(file).mtimeMs; // before the read: a row appended meanwhile shows as a newer time on the next load
     fold = foldFile(file);
   }
+  // Shared only with the siblings that really point at the same ledger file.
+  const boardFile = workload.board.file;
+  const group = [workload.name, ...siblings.filter((s) => s.board?.file === boardFile).map((s) => s.name)];
   return {
     rel: workload.board.rel, columns: workload.board.columns, fields: workload.board.fields,
     statusEnum: workload.board.statusEnum, frontField: workload.board.frontField,
     rows: sortForStatus(fold.rows), malformed: fold.malformed,
     lines: fold.lines, skipped: fold.skipped.slice(0, MAX_SKIPPED), mtime,
+    group,
   };
 }
 
 /** Who talks to whom in a workload, with what the board and the state folders show now. */
-export async function flowView(workload: Workload): Promise<FlowView> {
+export async function flowView(workload: Workload, siblings: Workload[] = []): Promise<FlowView> {
   let rows: ReturnType<typeof foldFile>['rows'] = [];
   let boardChanged: number | null = null;
   if (workload.board && existsSync(workload.board.file)) {
@@ -55,7 +59,7 @@ export async function flowView(workload: Workload): Promise<FlowView> {
     const list = await listFiles(workload, key).catch(() => []); // a folder that does not exist yet is empty
     folders[key] = { files: list.length, changed: list.length ? Math.max(...list.map((f) => f.mtime)) : null };
   }
-  return buildFlow(workload, { rows, boardChanged, folders });
+  return buildFlow(workload, { rows, boardChanged, folders }, siblings);
 }
 
 /** The real path of something that must live inside the workload root, symlinks resolved. */

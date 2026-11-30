@@ -315,8 +315,11 @@ const boardId = (workload: string): string => `board:${workload}`;
 const filesId = (workload: string, root: string): string => `files:${workload}/${root}`;
 
 export const openTerminal = (id: string, title: string, place: Place = null): void => add(id, 'terminal', title, {}, place);
-export const openBoard = (workload: string, place: Place = null): void =>
-  add(boardId(workload), 'board', `board · ${workload}`, { workload }, place);
+export const openBoard = (workload: string, place: Place = null): void => {
+  const view = store.getState().snapshot?.workloads.find((w) => w.id === workload);
+  const shared = view && view.siblings.length > 0;
+  add(boardId(workload), 'board', shared ? `board · ${view.base} (shared)` : `board · ${workload}`, { workload }, place);
+};
 export const openFlow = (workload: string, place: Place = null): void =>
   add(`flow:${workload}`, 'flow', `flow · ${workload}`, { workload }, place);
 /** The roles of a workload as they are defined. */

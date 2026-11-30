@@ -47,6 +47,7 @@ Prompts and boot turns are templates. `{{name}}` is replaced when the role start
 | Variable | Value |
 |----------|-------|
 | `{{workload}}` | The workload name. |
+| `{{base}}` | The workspace group key (`base`); the workload name when the file sets none. |
 | `{{role}}` | This role's id. |
 | `{{name}}` | This agent's `--name`. |
 | `{{front}}` | This role's front, or empty. |

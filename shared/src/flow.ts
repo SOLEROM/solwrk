@@ -37,7 +37,7 @@ function told(workload: Workload, role: RoleSpec): string {
   }
 }
 
-export function buildFlow(workload: Workload, facts: FlowFacts): FlowView {
+export function buildFlow(workload: Workload, facts: FlowFacts, siblings: Workload[] = []): FlowView {
   const agents = workload.roles.filter((r) => r.kind === 'claude');
   const shells = workload.roles.filter((r) => r.kind !== 'claude');
   const text = new Map(agents.map((r) => [r.id, told(workload, r)]));
@@ -133,5 +133,26 @@ export function buildFlow(workload: Workload, facts: FlowFacts): FlowView {
     const stat = facts.folders[key] ?? { files: 0, changed: null };
     nodes.push({ ...blank, id: folderNode(key), kind: 'folder', label: key, sub: `${folder.rel}/`, col: 3, ref: key, files: stat.files, changed: stat.changed });
   }
+  // Sibling workloads in the same workspace group: show their roles as a column to the right,
+  // with links to the shared board and state folders they also use.
+  for (const sib of siblings) {
+    const sibAgents = sib.roles.filter((r) => r.kind === 'claude');
+    const sibText = new Map(sibAgents.map((r) => [r.id, told(sib, r)]));
+    for (const a of sibAgents) {
+      const nid = `sib:${sib.name}:${a.id}`;
+      nodes.push({ ...blank, id: nid, kind: 'agent', label: `${a.name}`, sub: `${sib.name}`, col: 4, ref: null, tasks: owned(a), counts: done(a) });
+      if (workload.board) {
+        const t = sibText.get(a.id) ?? '';
+        if (/\bwrk task\b/.test(t)) link(nid, BOARD, 'ledger', `${a.name} (${sib.name}) appends rows with \`wrk task\``);
+        if (/\bwrk (status|next)\b/.test(t) || usesPath(t, workload.board.rel)) link(BOARD, nid, 'ledger', `${a.name} (${sib.name}) reads the board`);
+      }
+      for (const [key, folder] of Object.entries(workload.state)) {
+        if (!usesPath(sibText.get(a.id) ?? '', folder.rel)) continue;
+        if (canWrite(a)) edges.push({ from: nid, to: folderNode(key), kind: 'files', both: true, why: `${a.name} (${sib.name}) is pointed at ${folder.rel}/ and has tools that write` });
+        else edges.push({ from: folderNode(key), to: nid, kind: 'files', both: false, why: `${a.name} (${sib.name}) is pointed at ${folder.rel}/ and has no tool that writes` });
+      }
+    }
+  }
+
   return { workload: workload.name, nodes, edges };
 }

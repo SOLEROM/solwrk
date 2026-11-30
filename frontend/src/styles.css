@@ -420,6 +420,11 @@ pre.plain { margin: 12px; white-space: pre-wrap; word-break: break-word; }
 .log-panel .info-head { position: static; flex: none; font-size: 12px; } .log-panel .info-head button { flex: none; font-size: 12px; padding: 1px 8px; }
 .log-host { flex: 1; min-height: 0; margin: 4px 0 0 6px; overflow: hidden; background: #0b0e13; }
 .log-host[hidden] { display: none; }
+/* workspace groups: workloads that share a base, board and state folders */
+.tree .group-badge { flex: none; font-size: 10px; font-weight: 400; padding: 0 5px; border: 1px solid #3d6b8e; border-radius: 3px; color: #7eb8da; white-space: nowrap; }
+.tree .kind.shared { color: #7eb8da; border-color: #3d6b8e; }
+.tag.shared { color: #7eb8da; border-color: #3d6b8e; }
+
 /* workload-level actions: the mark while a team-wide action runs, and the list of what it did */
 .tree .team-badge { flex: none; font-size: 10px; font-weight: 400; padding: 0 5px; border: 1px solid var(--line); border-radius: 3px; color: var(--warn); white-space: nowrap; }
 .dialog.report { width: 560px; max-width: calc(100vw - 32px); }

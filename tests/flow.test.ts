@@ -1,9 +1,10 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { boardView } from '../backend/src/files.js';
 import { buildFlow } from '../shared/src/flow.js';
 import type { FlowEdge } from '../shared/src/protocol.js';
-import { loadWorkload } from '../shared/src/spec.js';
-import { REPO } from './helpers.js';
+import { loadWorkload, parseWorkload } from '../shared/src/spec.js';
+import { REPO, TEAM } from './helpers.js';
 
 const load = (name: string) => loadWorkload(join(REPO, 'workloads', name, 'workload.yaml'));
 const none = { rows: [], boardChanged: null, folders: {} };
@@ -63,5 +64,34 @@ describe('the flow of a workload', () => {
     expect(node('board').changed).toBe(5);
     expect(node('folder:findings')).toMatchObject({ files: 2, changed: 9 });
     expect(node('folder:reports')).toMatchObject({ files: 0, changed: null });
+  });
+
+  it('adds the Claude roles of the other workloads of a workspace group', () => {
+    const one = parseWorkload(TEAM.replace('name: demo', 'name: one\nbase: grp'), '/nowhere/one.yaml');
+    const two = parseWorkload(TEAM.replace('name: demo', 'name: two\nbase: grp\nname_prefix: t-'), '/nowhere/two.yaml');
+    const solo = buildFlow(one, none);
+    expect(solo.nodes.some((n) => n.id.startsWith('sib:'))).toBe(false);
+    const flow = buildFlow(one, none, [two]);
+    expect(flow.workload).toBe('one');
+    const sibs = flow.nodes.filter((n) => n.id.startsWith('sib:'));
+    // the agents only, not the shells, in their own column and named after their workload
+    expect(sibs.map((n) => n.id)).toEqual(['sib:two:mgr', 'sib:two:ask', 'sib:two:wrk-alpha', 'sib:two:wrk-beta']);
+    expect(sibs.every((n) => n.col === 4 && n.sub === 'two' && n.kind === 'agent')).toBe(true);
+    expect(sibs[0].label).toBe('t-mgr');
+    // the sibling's manager writes the board of this workload
+    expect(find(flow.edges, 'ledger', 'sib:two:mgr', 'board')).toBeDefined();
+    // every edge ends at a node that exists
+    const ids = new Set(flow.nodes.map((n) => n.id));
+    expect(flow.edges.every((e) => ids.has(e.from) && ids.has(e.to))).toBe(true);
+  });
+
+  it('calls a board shared only with the siblings that point at the same ledger file', () => {
+    const at = (name: string, file: string, yaml = TEAM) => parseWorkload(yaml.replace('name: demo', `name: ${name}\nbase: grp`), file);
+    const one = at('one', '/nowhere/one.yaml');
+    const same = at('two', '/nowhere/two.yaml');
+    const elsewhere = at('three', '/elsewhere/three.yaml');
+    const other = at('four', '/nowhere/four.yaml', TEAM.replace('queue.jsonl', 'other.jsonl'));
+    expect(boardView(one).group).toEqual(['one']);
+    expect(boardView(one, [same, elsewhere, other]).group).toEqual(['one', 'two']);
   });
 });

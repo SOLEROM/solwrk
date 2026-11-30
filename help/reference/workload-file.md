@@ -13,6 +13,7 @@ An unknown key is an error, so a typing mistake does not pass silently.
 
 ```yaml
 name: orchard
+# base: orchard  # workspace group key; set the same in another file to share the board
 root: .
 name_prefix: ""
 activity_hooks: false
@@ -56,17 +57,56 @@ presets:
 | Key | Required | Meaning |
 |-----|----------|---------|
 | `name` | yes | The workload id. Letters, digits, `-` and `_`; at most 40 characters. |
+| `base` | no | Workspace group key: letters, digits, `-` and `_`, like `name`. Workloads with the same `base` are shown as one group. Default: the `name`. See "Workspace groups" below. |
 | `root` | no | The working directory of every role, relative to this file. Default `.` |
 | `name_prefix` | no | Put before every agent `--name`. Up to 16 letters, digits, `-` or `_`. Use it when two workloads have roles with the same id. |
 | `activity_hooks` | no | `true` starts every Claude role with hooks that report `working`, `idle` and `needs you` to the cockpit. Default `false`. See "Activity hooks" below. |
 | `output_log` | no | `true` writes everything each role prints to a file in the solWrk state folder, to read back after the role was stopped. Default `false`. See "Output log" below. |
 | `output_log_max_kb` | no | The most disk one role's log may take, in kB: a whole number from 64 to 1048576. Default `4096` (4 MB). Used only while `output_log` is `true`. |
-| `claude_command` | no | The command that starts Claude for every role of this workload (letters, digits, `.`, `_`, `/`, `+`, `-`; a name on PATH or a path). Use it when a workload needs its own Claude build, e.g. `cld_kimi`. Overrides the `SOLWRK_CLAUDE` env var. Default: `SOLWRK_CLAUDE` or `claude`. |
+| `claude_command` | no | The command that starts Claude for every role of this workload (letters, digits, `.`, `_`, `/`, `+`, `-`; a name on PATH or a path). Use it when a workload needs its own Claude build, e.g. `claude-alt`. Overrides the `SOLWRK_CLAUDE` env var. Default: `SOLWRK_CLAUDE` or `claude`. |
 | `defaults` | no | Values for roles that do not set their own. |
 | `board` | no | The task board. Without it the workload has no board. |
 | `state` | no | Folders the cockpit may show, as `key: folder`. |
 | `roles` | yes | The list of roles. It must not be empty. |
 | `presets` | no | Layout buttons for the cockpit's bottom bar. |
+
+## Workspace groups
+
+Two or more workload files can work on the same board, state folders and working
+directory. Give each file the same `base`, and point each at the same `root`, `board`
+and `state` folders:
+
+```yaml
+# workload_east.yaml
+name: survey-east
+base: survey
+root: .
+
+# workload_west.yaml
+name: survey-west
+base: survey
+root: .
+```
+
+`base` only declares the group. It does not copy `root`, `board` or `state` from one file
+to the other: what is shared is what the files themselves point at.
+
+What the cockpit shows for a group:
+
+- A "group" badge on each workload in the tree, and "shared" on its board entry.
+- On the board panel, "shared · N workloads" when the other workloads of the group use
+  the same ledger file.
+- In the flow diagram, the Claude roles of the other workloads of the group, with their
+  links to this workload's board and state folders.
+- A reload of one workload's config reloads the panels of the whole group.
+
+What stays separate (keyed by `name`, not `base`):
+
+- Tmux sessions, terminal ids, activity files, output logs and named layouts.
+- Each workload has its own set of panels in the cockpit.
+
+Use `name_prefix` so that agents from different workloads have distinct names
+(for example `east_mgr` and `west_mgr`). The template variable `{{base}}` holds the group key.
 
 ## Activity hooks
 

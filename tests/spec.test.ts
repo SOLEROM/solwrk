@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { launchArgv, loadWorkload, parseWorkload, renderRole } from '../shared/src/spec.js';
+import { launchArgv, loadWorkload, parseWorkload, renderRole, templateVars } from '../shared/src/spec.js';
 import { render } from '../shared/src/template.js';
 import { REPO, TEAM } from './helpers.js';
 
@@ -54,6 +54,14 @@ describe('workload spec', () => {
     expect(launchArgv(own, own.roles.find((r) => r.id === 'mgr')!, {})[0]).toBe('claude-alt');
     expect(() => parse('name: x\nroles: [{id: a, prompt: "builtin:ask", claude_command: "bad name"}]\n')).toThrow(/claude_command must be a command name or path/);
     expect(() => parse('name: x\nroles: [{id: a, kind: shell, claude_command: cld}]\n')).toThrow(/claude_command does not apply to a shell role/);
+  });
+
+  it('reads the workspace group key, which is the name when the file sets none', () => {
+    expect(parse(TEAM).base).toBe('demo');
+    const w = parse(TEAM.replace('root: .', 'root: .\nbase: grp-1'));
+    expect(w).toMatchObject({ name: 'demo', base: 'grp-1' });
+    expect(render('{{workload}}/{{base}}', templateVars(w, w.roles[0]))).toBe('demo/grp-1');
+    expect(() => parse(TEAM.replace('root: .', 'root: .\nbase: "no spaces"'))).toThrow(/:3: base /);
   });
 
   it('adds the activity hooks to a Claude role only when the workload asks for them', () => {

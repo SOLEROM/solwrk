@@ -227,6 +227,7 @@ function WorkloadNode({ workload }: { workload: WorkloadView }): React.ReactElem
       >
         <span className="caret">{closed ? '▸' : '▾'}</span>
         <span className="name">{workload.id}</span>
+        {workload.siblings.length > 0 && <span className="group-badge" title={`Workspace group "${workload.base}" — shared with: ${workload.siblings.join(', ')}`}>group</span>}
         {waiting > 0 && <span className="needs-badge" role="status" title={`${waiting} role${waiting > 1 ? 's' : ''} waiting for you`}>{waiting} need{waiting > 1 ? '' : 's'} you</span>}
         {(workload.outputLog || logged > 0) && <span className={`log-badge ${logged > 0 ? 'on' : ''}`} title={logNote}>log</span>}
         {team && <span className="team-badge" role="status" title="A team-wide action is under way. The lifecycle entries of this workload wait until it has ended.">{teamBadge(team.verb, team.done, team.total)}</span>}
@@ -251,8 +252,9 @@ function WorkloadNode({ workload }: { workload: WorkloadView }): React.ReactElem
           </div>
           {(workload.board || workload.state.length > 0) && <div className="sub">project files · read-only</div>}
           {workload.board && (
-            <div className="row leaf" onClick={() => openBoard(workload.id)} title={workload.board.rel}>
+            <div className="row leaf" onClick={() => openBoard(workload.id)} title={workload.siblings.length > 0 ? `${workload.board.rel}\nShared with: ${workload.siblings.join(', ')}` : workload.board.rel}>
               <span className="icon board" /><span className="name">board</span>
+              {workload.siblings.length > 0 && <span className="kind shared">shared</span>}
             </div>
           )}
           {workload.state.map((s) => (s.key === 'findings' && hasScribe

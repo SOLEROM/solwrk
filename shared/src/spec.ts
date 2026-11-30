@@ -45,6 +45,8 @@ export interface BoardSpec {
 
 export interface Workload {
   name: string;
+  /** Workspace group key (`base`): workloads with the same one are shown as a group that shares the board, the state folders and the root. Defaults to `name`. */
+  base: string;
   file: string;
   root: string;
   namePrefix: string;
@@ -68,7 +70,7 @@ export interface Workload {
 
 export class SpecError extends Error {}
 
-const TOP_KEYS = ['name', 'root', 'name_prefix', 'activity_hooks', 'output_log', 'output_log_max_kb', 'claude_command', 'defaults', 'board', 'state', 'roles', 'presets'];
+const TOP_KEYS = ['name', 'base', 'root', 'name_prefix', 'activity_hooks', 'output_log', 'output_log_max_kb', 'claude_command', 'defaults', 'board', 'state', 'roles', 'presets'];
 const CLAUDE_COMMAND = /^[A-Za-z0-9./][A-Za-z0-9._/+-]{0,127}$/;
 const DEFAULT_KEYS = ['kind', 'permission_mode', 'tools', 'model_source', 'model'];
 const BOARD_KEYS = ['file', 'fields', 'status_enum', 'front_field', 'columns'];
@@ -199,6 +201,7 @@ export function parseWorkload(text: string, file: string): Workload {
   const top = c.keys([], doc.toJS(), TOP_KEYS);
 
   const name = c.id(['name'], top.name);
+  const base = top.base === undefined || top.base === null ? name : c.id(['base'], top.base);
   const root = resolve(dirname(file), c.str(['root'], top.root, '.'));
   // tmux reads an argument that ends in ";" as a command separator
   if (/;\s*$/.test(file) || /;\s*$/.test(root)) c.fail(['root'], 'the workload file path and root must not end in ";"');
@@ -327,7 +330,7 @@ export function parseWorkload(text: string, file: string): Workload {
     });
   }
 
-  const workload: Workload = { name, file, root, namePrefix, activityHooks, outputLog, modelSource, claudeCommand, board, state, roles, fronts, presets };
+  const workload: Workload = { name, base, file, root, namePrefix, activityHooks, outputLog, modelSource, claudeCommand, board, state, roles, fronts, presets };
   // Resolve every prompt and boot reference now, so a bad reference fails at load, not in a pane.
   for (const role of roles) {
     if (role.kind !== 'claude') continue;
@@ -346,6 +349,7 @@ export function templateVars(workload: Workload, role: RoleSpec): TemplateVars {
   const agents = workload.roles.filter((r) => r.kind === 'claude');
   const vars: TemplateVars = {
     workload: workload.name,
+    base: workload.base,
     role: role.id,
     name: role.name,
     front: role.front ?? '',

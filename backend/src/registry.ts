@@ -120,7 +120,7 @@ export class Registry extends EventEmitter {
       const { workload, error } = this.load(file);
       if (!workload || byId.has(workload.name)) {
         views.push({
-          id: `invalid-${++invalid}`, file, root: '', roles: [], presets: [], board: null, state: [], outputLog: null,
+          id: `invalid-${++invalid}`, base: '', siblings: [], file, root: '', roles: [], presets: [], board: null, state: [], outputLog: null,
           error: error ?? `another loaded file already defines a workload named "${workload!.name}"`,
         });
         continue;
@@ -153,7 +153,7 @@ export class Registry extends EventEmitter {
         if (hook.asking) view.attention ??= ASKING;
       }));
       views.push({
-        id: workload.name, file, root: workload.root, error: null, roles,
+        id: workload.name, base: workload.base, siblings: [], file, root: workload.root, error: null, roles,
         presets: workload.presets,
         board: workload.board ? { rel: workload.board.rel } : null,
         state: Object.entries(workload.state).map(([key, v]) => ({ key, rel: v.rel })),
@@ -172,6 +172,14 @@ export class Registry extends EventEmitter {
     };
     addOthers(socket, panes);
     for (const extra of this.extraSockets) if (extra !== socket) addOthers(extra, await listPanes(extra));
+
+    // Workspace groups: the workloads with the same `base` are each other's siblings.
+    const groups = new Map<string, string[]>();
+    for (const w of byId.values()) groups.set(w.base, [...(groups.get(w.base) ?? []), w.name]);
+    for (const view of views) {
+      if (view.error) continue;
+      view.siblings = (groups.get(view.base) ?? []).filter((id) => id !== view.id);
+    }
 
     views.sort((a, b) => a.id.localeCompare(b.id));
     const next: Snapshot = { socket, workloads: views, others };

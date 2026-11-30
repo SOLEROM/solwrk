@@ -36,6 +36,10 @@ export interface RoleView {
 
 export interface WorkloadView {
   id: string;
+  /** Workspace group key: workloads with the same `base` share the board, state folders and working directory. Equal to `id` when no group. */
+  base: string;
+  /** The ids of the other workloads in the same workspace group (same `base`). Empty when solo. */
+  siblings: string[];
   file: string;
   root: string;
   error: string | null;
@@ -111,6 +115,8 @@ export interface BoardView {
   skipped: number[];
   /** When the ledger file last changed, in ms since 1970; null if it does not exist. */
   mtime: number | null;
+  /** The workloads that use this board file: this one first, then those of its workspace group. One entry when it is not shared. */
+  group: string[];
 }
 export interface FileEntry {
   path: string;

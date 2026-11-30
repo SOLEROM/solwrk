@@ -90,6 +90,7 @@ export function BoardPanel({ workload }: { workload: string }): React.ReactEleme
 
   if (error) return <div className="info-panel"><div className="note bad">{error}</div></div>;
   if (!board) return <div className="info-panel"><div className="note">loading…</div></div>;
+  const shared = board.group.length > 1;
   const total = board.rows.length;
   const statuses = facet(board.rows, 'status', view.status, board.statusEnum);
   const fronts = frontOffered(board.frontField) ? facet(board.rows, board.frontField, view.front) : [];
@@ -104,6 +105,7 @@ export function BoardPanel({ workload }: { workload: string }): React.ReactEleme
     <div className="info-panel">
       <div className="info-head board-head">
         <span className="tag">read-only</span>
+        {shared && <span className="tag shared" title={`Shared board — workspace group: ${board.group.join(', ')}`}>shared · {board.group.length} workloads</span>}
         {statuses.map((f) => (
           <button key={f.value} type="button" aria-pressed={view.status.includes(f.value)}
             className={`status s-${f.value || '?'} ${view.status.includes(f.value) ? 'on' : view.status.length > 0 ? 'off' : ''}`}

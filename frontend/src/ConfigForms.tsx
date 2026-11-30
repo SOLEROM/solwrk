@@ -268,6 +268,7 @@ export function WorkloadForm({ data, apply }: { data: unknown; apply: Apply }): 
     <FormShell>
       <Section title="Workload">
         {top('name', 'Name', 'The workload\'s id. It names the tmux sessions: changing it while roles run detaches them from the cockpit. Stop the workload first.', '')}
+        {top('base', 'Workspace group', 'Set the same value in two or more workload files to show them as one group that shares the board, the state folders and the root folder. Default: the workload name (no group).', '(same as name)')}
         {top('root', 'Root folder', 'Where the roles work, relative to this file.', '.')}
         {top('name_prefix', 'Agent name prefix', 'Put before each agent\'s name, so that two teams on one host do not both have a "mgr".', '(none)')}
         <Row label="Activity hooks" name="activity_hooks" set={data.activity_hooks !== undefined} onReset={() => edit(['activity_hooks'], undefined)}

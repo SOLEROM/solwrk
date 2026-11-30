@@ -340,6 +340,7 @@ describe('read-only file views', () => {
     const res = await call('GET', '/api/workloads/demo/board');
     expect(res.json.data).toMatchObject({ rel: 'ops/board/queue.jsonl', malformed: 1, rows: [{ id: 't7', status: 'done', title: 'seven' }] });
     expect(res.json.data).toMatchObject({ lines: 3, skipped: [2] });
+    expect(res.json.data.group).toEqual(['demo']); // no workspace group: the board is not shared
     // what the panel's sort and front filter go by
     expect(res.json.data).toMatchObject({ statusEnum: expect.arrayContaining(['open', 'done']), frontField: 'target' });
     // the time is the file's own, not the time of the request

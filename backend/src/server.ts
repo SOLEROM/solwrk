@@ -23,6 +23,7 @@ import { shortcutsInForce } from './shortcuts.js';
 import { helpDoc, helpPages } from './help.js';
 import { addWorkload, browseHost, createWorkload, newWorkloadInfo } from './newworkload.js';
 import { buildRoles } from '../../shared/src/roledefs.js';
+import type { Workload } from '../../shared/src/spec.js';
 import { boardView, FileError, FileObserver, filesView, flowView, readFile } from './files.js';
 import { LifecycleError, runLifecycle, validateLifecycle } from './lifecycle.js';
 import { findInTerminal } from './find.js';
@@ -151,9 +152,18 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
     if (!workload) throw new FileError('unknown workload', 404);
     return workload;
   };
-  app.get<{ Params: { id: string } }>('/api/workloads/:id/board', async (req) => ok(boardView(workloadOr404(req.params.id))));
+  /** The other workloads of the same workspace group (same `base`). */
+  const siblingsOf = (workload: Workload): Workload[] =>
+    registry.workloads().filter((w) => w.base === workload.base && w.name !== workload.name);
+  app.get<{ Params: { id: string } }>('/api/workloads/:id/board', async (req) => {
+    const workload = workloadOr404(req.params.id);
+    return ok(boardView(workload, siblingsOf(workload)));
+  });
   app.get<{ Params: { id: string } }>('/api/workloads/:id/roles', async (req) => ok(buildRoles(workloadOr404(req.params.id), loadSettings())));
-  app.get<{ Params: { id: string } }>('/api/workloads/:id/flow', async (req) => ok(await flowView(workloadOr404(req.params.id))));
+  app.get<{ Params: { id: string } }>('/api/workloads/:id/flow', async (req) => {
+    const workload = workloadOr404(req.params.id);
+    return ok(await flowView(workload, siblingsOf(workload)));
+  });
   app.get<{ Params: { id: string; root: string } }>('/api/workloads/:id/files/:root', async (req) =>
     ok(await filesView(workloadOr404(req.params.id), req.params.root)));
   app.get<{ Params: { id: string; root: string }; Querystring: { path?: string } }>('/api/workloads/:id/file/:root', async (req) =>
@@ -273,7 +283,9 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
     observer.sync(registry.workloads(), true);
     const now = registry.workload(req.params.id) ?? before; // a file that no longer loads: its panels show that
     const parts = [...new Set(['config', 'board', ...Object.keys(before.state), ...Object.keys(now.state)])];
-    for (const what of parts) broadcast({ t: 'changed', workload: req.params.id, what });
+    // The siblings of a workspace group show the same board and folders: their panels reload too.
+    const targets = [req.params.id, ...(snapshot.workloads.find((w) => w.id === req.params.id)?.siblings ?? [])];
+    for (const target of targets) for (const what of parts) broadcast({ t: 'changed', workload: target, what });
     return ok(snapshot);
   });
   // A front more or less on a worker role: the workload file is changed as by a save in the
