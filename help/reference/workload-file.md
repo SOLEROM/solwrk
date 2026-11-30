@@ -18,6 +18,7 @@ name_prefix: ""
 activity_hooks: false
 output_log: false
 output_log_max_kb: 4096
+claude_command: claude
 defaults:
   kind: claude
   permission_mode: acceptEdits
@@ -60,6 +61,7 @@ presets:
 | `activity_hooks` | no | `true` starts every Claude role with hooks that report `working`, `idle` and `needs you` to the cockpit. Default `false`. See "Activity hooks" below. |
 | `output_log` | no | `true` writes everything each role prints to a file in the solWrk state folder, to read back after the role was stopped. Default `false`. See "Output log" below. |
 | `output_log_max_kb` | no | The most disk one role's log may take, in kB: a whole number from 64 to 1048576. Default `4096` (4 MB). Used only while `output_log` is `true`. |
+| `claude_command` | no | The command that starts Claude for every role of this workload (letters, digits, `.`, `_`, `/`, `+`, `-`; a name on PATH or a path). Use it when a workload needs its own Claude build, e.g. `cld_kimi`. Overrides the `SOLWRK_CLAUDE` env var. Default: `SOLWRK_CLAUDE` or `claude`. |
 | `defaults` | no | Values for roles that do not set their own. |
 | `board` | no | The task board. Without it the workload has no board. |
 | `state` | no | Folders the cockpit may show, as `key: folder`. |

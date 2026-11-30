@@ -33,6 +33,22 @@ describe('workload spec', () => {
     expect(launchArgv(w, w.roles.find((r) => r.id === 'sh')!, { SHELL: '/bin/sh' })).toEqual(['/bin/sh', '-lc', 'PATH="${WRK_BIN:+$WRK_BIN:}$PATH"; export PATH; exec sh']);
   });
 
+  it('starts Claude roles with the workload-level claude_command when set', () => {
+    const base = parse(TEAM);
+    expect(base.claudeCommand).toBeNull();
+    // Falls back to SOLWRK_CLAUDE, then 'claude'.
+    expect(launchArgv(base, base.roles.find((r) => r.id === 'ask')!, { SOLWRK_CLAUDE: 'claude-dev' })[0]).toBe('claude-dev');
+    expect(launchArgv(base, base.roles.find((r) => r.id === 'ask')!, {})[0]).toBe('claude');
+    // The yaml value wins over the env var.
+    const w = parse(TEAM.replace('root: .', 'root: .\nclaude_command: cld_kimi'));
+    expect(w.claudeCommand).toBe('cld_kimi');
+    expect(launchArgv(w, w.roles.find((r) => r.id === 'ask')!, { SOLWRK_CLAUDE: 'claude-dev' })[0]).toBe('cld_kimi');
+    // Shell roles are not affected.
+    expect(launchArgv(w, w.roles.find((r) => r.id === 'sh')!, { SHELL: '/bin/sh' })[0]).toBe('/bin/sh');
+    expect(() => parse('name: x\nclaude_command: "bad name"\nroles: [{id: a, kind: shell}]\n'))
+      .toThrow(/:2: claude_command must be a command name or path/);
+  });
+
   it('adds the activity hooks to a Claude role only when the workload asks for them', () => {
     const w = parse(TEAM.replace('root: .', 'root: .\nactivity_hooks: true'));
     expect(parse(TEAM).activityHooks).toBe(false);

@@ -181,7 +181,7 @@ sign in again with the new link.
 | `SOLWRK_CONFIG_DIR` | `~/.config/solwrk` | Where the local config file and the token are. |
 | `SOLWRK_GENERAL_CONFIG` | `config/solwrk.yaml` in the solWrk folder | The general config file. The tests point it at a temporary file. |
 | `SOLWRK_STATE_DIR` | `~/.local/state/solwrk` | Where the known list, the menu state and the layouts are. |
-| `SOLWRK_CLAUDE` | `claude` | The Claude command that roles and skills start. |
+| `SOLWRK_CLAUDE` | `claude` | The Claude command that roles and skills start. A workload may override it for its own roles with the top-level `claude_command` key (see `workload-file.md`); skills always use this env var. |
 | `SOLWRK_SKILLS_DIR` | `skills` in the solWrk folder | Where the skills are. The tests point it at a temporary folder. |
 
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME` are respected when the two `SOLWRK_…_DIR`

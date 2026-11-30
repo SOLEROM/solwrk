@@ -55,6 +55,8 @@ export interface Workload {
   outputLog: { maxKb: number } | null;
   /** Where the Claude roles find their model (`defaults.model_source`). Null: the app setting decides. */
   modelSource: ModelSource | null;
+  /** The command that starts Claude for every role of this workload (`claude_command`). Null: fall back to `SOLWRK_CLAUDE` or `claude`. */
+  claudeCommand: string | null;
   board: BoardSpec | null;
   state: Record<string, { rel: string; abs: string }>;
   roles: RoleSpec[];
@@ -64,7 +66,8 @@ export interface Workload {
 
 export class SpecError extends Error {}
 
-const TOP_KEYS = ['name', 'root', 'name_prefix', 'activity_hooks', 'output_log', 'output_log_max_kb', 'defaults', 'board', 'state', 'roles', 'presets'];
+const TOP_KEYS = ['name', 'root', 'name_prefix', 'activity_hooks', 'output_log', 'output_log_max_kb', 'claude_command', 'defaults', 'board', 'state', 'roles', 'presets'];
+const CLAUDE_COMMAND = /^[A-Za-z0-9./][A-Za-z0-9._/+-]{0,127}$/;
 const DEFAULT_KEYS = ['kind', 'permission_mode', 'tools', 'model_source', 'model'];
 const BOARD_KEYS = ['file', 'fields', 'status_enum', 'front_field', 'columns'];
 const ROLE_KEYS = [
@@ -205,6 +208,13 @@ export function parseWorkload(text: string, file: string): Workload {
   // The limit is checked also while the log is off, so that turning it on cannot fail on it.
   const logMaxKb = c.int(['output_log_max_kb'], top.output_log_max_kb, OUTPUT_LOG.defKb, OUTPUT_LOG.minKb, OUTPUT_LOG.maxKb);
   const outputLog = c.bool(['output_log'], top.output_log, false) ? { maxKb: logMaxKb } : null;
+  let claudeCommand: string | null = null;
+  if (top.claude_command !== undefined && top.claude_command !== null) {
+    claudeCommand = c.str(['claude_command'], top.claude_command);
+    if (!CLAUDE_COMMAND.test(claudeCommand)) {
+      c.fail(['claude_command'], 'must be a command name or path (letters, digits, "." "_" "/" "+" "-")');
+    }
+  }
 
   const d = top.defaults === undefined ? {} : c.keys(['defaults'], top.defaults, DEFAULT_KEYS);
   const defKind = c.oneOf<RoleKind>(['defaults', 'kind'], d.kind, ['claude', 'shell'], 'claude');
@@ -314,7 +324,7 @@ export function parseWorkload(text: string, file: string): Workload {
     });
   }
 
-  const workload: Workload = { name, file, root, namePrefix, activityHooks, outputLog, modelSource, board, state, roles, fronts, presets };
+  const workload: Workload = { name, file, root, namePrefix, activityHooks, outputLog, modelSource, claudeCommand, board, state, roles, fronts, presets };
   // Resolve every prompt and boot reference now, so a bad reference fails at load, not in a pane.
   for (const role of roles) {
     if (role.kind !== 'claude') continue;
@@ -397,7 +407,7 @@ export function launchArgv(workload: Workload, role: RoleSpec, env: NodeJS.Proce
   }
   const { prompt, boot } = renderRole(workload, role);
   const argv = [
-    env.SOLWRK_CLAUDE || 'claude',
+    workload.claudeCommand || env.SOLWRK_CLAUDE || 'claude',
     '--name', role.name,
     '--permission-mode', role.permissionMode,
     '--allowedTools', ...role.tools,
