@@ -79,7 +79,7 @@ export class TermSession {
     this.term.onResize(({ cols, rows }) => this.send({ t: 'r', c: cols, r: rows }));
     this.observer = new ResizeObserver(() => {
       window.clearTimeout(this.fitTimer);
-      this.fitTimer = window.setTimeout(() => this.refit(), 80); // debounce: tmux resizes for every client
+      this.fitTimer = window.setTimeout(() => this.refit(), 30); // debounce: tmux resizes for every client
     });
     this.observer.observe(this.host);
     this.unsubscribe = store.subscribe(() => this.sync());

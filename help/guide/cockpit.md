@@ -282,6 +282,10 @@ findings, reports and a diary sit side by side as tabs.
 The board panel can be sorted, filtered and searched; see
 [The task board](board.md#sort-filter-and-search).
 
+In a state folder's panel, drag the bar between the file list and the file to change their
+widths; a double-click on it puts it back. **−** and **+** above the file change the size of
+its text (10 to 24 px), **reset** goes back to 14 px. Both hold for the panel while it is open.
+
 In a workload with a `scribe` role, the findings row says how many findings wait for the
 scribe, for example **findings (3 unfiled)**. See "Findings" below.
 
@@ -478,6 +482,9 @@ the log holds everything that appeared in the terminal, secrets included: read
 
 - a box for you, for each role, for the board and for each state folder;
 - a line for each link between them. Hold the pointer over a line to read why it is drawn.
+
+**−** and **+** at the right of the legend make the diagram smaller or larger (30% to 300%);
+a click on the percentage puts it back to 100%.
 
 | Line | Meaning |
 |---|---|

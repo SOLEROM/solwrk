@@ -222,6 +222,10 @@ export function FilesPanel({ workload, root }: { workload: string; root: string 
   const [content, setContent] = useState<FileContent | null>(null);
   // The line a search result asked for: the file is then shown as source, at that line.
   const [place, setPlace] = useState<FilePlace | null>(null);
+  const [fontSize, setFontSize] = useState(14);
+  const [splitWidth, setSplitWidth] = useState<number | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   const search = useStateSearch(workload);
   const show = useCallback((to: FilePlace) => { setPath(to.path); setPlace(to); }, []);
   const openResult = useCallback((to: FilePlace) => {
@@ -272,7 +276,8 @@ export function FilesPanel({ workload, root }: { workload: string; root: string 
   const found = searching(search);
 
   return (
-    <div className={`info-panel files ${found ? 'searching' : ''}`}>
+    <div ref={containerRef} className={`info-panel files ${found ? 'searching' : ''}`}
+      style={splitWidth !== null ? { gridTemplateColumns: `${splitWidth}px auto 1fr` } as React.CSSProperties : undefined}>
       <div className="file-list">
         <div className="info-head"><span className="path">{root}/</span><span className="tag">read-only</span>
           {unfiled > 0 && <span className="tag warn" title={`${unfiled} finding${unfiled > 1 ? 's' : ''} ${scribe} has not filed yet`}>{unfiled} unfiled</span>}
@@ -288,13 +293,31 @@ export function FilesPanel({ workload, root }: { workload: string; root: string 
           </div>
         ))}
       </div>
-      <div className="file-view">
+      <div className={`files-splitter ${dragging ? 'dragging' : ''}`} title="Drag to resize · double-click to reset"
+        onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setDragging(true); }}
+        onPointerMove={(e) => {
+          if (!dragging || !containerRef.current) return;
+          const rect = containerRef.current.getBoundingClientRect();
+          setSplitWidth(Math.min(Math.max(e.clientX - rect.left, 120), rect.width - 200));
+        }}
+        onPointerUp={() => setDragging(false)}
+        onPointerCancel={() => setDragging(false)}
+        onDoubleClick={() => setSplitWidth(null)}
+      />
+      <div className="file-view" style={{ fontSize: `${fontSize}px` }}>
         {content && <div className="info-head"><span className="path">{content.path}</span>
           {isMarkdown && !atLine && <span className="tag">Markdown, links inert</span>}
           {atLine && <span className="tag">source, line {atLine.line}</span>}
           {atLine && <button type="button" className="file-plain" onClick={() => setPlace(null)}
             title="Leave the line view of the search result">{isMarkdown ? 'Show rendered' : 'Hide line numbers'}</button>}
           {content.truncated && <span className="tag warn">truncated</span>}
+          <span className="spacer" />
+          <span className="file-zoom">
+            <button type="button" title="Decrease font size" disabled={fontSize <= 10} onClick={() => setFontSize((s) => Math.max(10, s - 1))}>−</button>
+            <span className="dim">{fontSize}px</span>
+            <button type="button" title="Increase font size" disabled={fontSize >= 24} onClick={() => setFontSize((s) => Math.min(24, s + 1))}>+</button>
+            <button type="button" title="Reset font size" className="dim" disabled={fontSize === 14} onClick={() => setFontSize(14)}>reset</button>
+          </span>
           {facts && <span className="file-facts">{facts}</span>}</div>}
         {content && (atLine
           ? <SourceView text={content.text} place={atLine} query={stateQuery(search.text)} />

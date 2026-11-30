@@ -148,7 +148,7 @@ that name is already listed, the dialog says so and creates nothing.
 full path, or press **Browse…** to pick it: the picker walks the folders of the machine
 solWrk runs on (not the one your browser runs on), starting at the folder of the path
 already typed, or at the folder solWrk runs from. It shows subfolders and `.yaml`/`.yml` files;
-hidden ones are left out. **↑** goes up a folder, **solWrk** goes back to solWrk's folder, **~** goes home, and clicking a file
+hidden ones are left out. The three buttons at the top go up a folder, back to solWrk's folder, and home (**~**); each part of the path under them is a button to that folder; and clicking a file
 puts its path in the field. The file must load as a workload. It is not copied or changed.
 
 A workload created or added here stays in the menu, also when it is not running. It is

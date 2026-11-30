@@ -102,6 +102,7 @@ export function FlowPanel({ workload }: { workload: string }): React.ReactElemen
   const [error, setError] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [zoom, setZoom] = useState(1);
   const view = useStore((s) => s.snapshot?.workloads.find((w) => w.id === workload));
   // The roles as written in the file: a change of them means the links may have changed.
   const shape = view ? `${view.file}|${view.roles.map((r) => r.id).join(',')}` : '';
@@ -191,8 +192,13 @@ export function FlowPanel({ workload }: { workload: string }): React.ReactElemen
         ))}
         {waiting.size > 0 && <span className="needs-badge" role="status">{waiting.size} need{waiting.size > 1 ? '' : 's'} you</span>}
         <span className="flow-key" title="A dispatch that is in hand on the board, or a board or folder written in the last seconds"><svg width="26" height="8" aria-hidden="true"><line x1="0" y1="4" x2="26" y2="4" className="flow-edge k-message live" /></svg>in use now</span>
+        <span className="flow-zoom">
+          <button title="Zoom out" onClick={() => setZoom((z) => Math.max(0.3, +(z - 0.1).toFixed(1)))}>−</button>
+          <button title="Reset zoom" className="flow-zoom-pct" onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
+          <button title="Zoom in" onClick={() => setZoom((z) => Math.min(3, +(z + 0.1).toFixed(1)))}>+</button>
+        </span>
       </div>
-      <svg className="flow-map" viewBox={`0 0 ${drawing.width} ${drawing.height}`} style={{ minWidth: drawing.width * 0.8, maxWidth: drawing.width * 1.4 }} role="img" aria-label={`How the roles of ${workload} exchange messages and data`}>
+      <svg className="flow-map" viewBox={`0 0 ${drawing.width} ${drawing.height}`} style={{ minWidth: drawing.width * 0.8 * zoom, maxWidth: drawing.width * 1.4 * zoom }} role="img" aria-label={`How the roles of ${workload} exchange messages and data`}>
         <defs>
           {KINDS.map((k) => (
             <marker key={k.kind} id={`flow-arrow-${k.kind}`} className={`flow-arrow k-${k.kind}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
