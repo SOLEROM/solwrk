@@ -40,6 +40,7 @@ function roleDef(workload: Workload, role: RoleSpec, settings: ModelSettings): R
     id: role.id, base: role.base, front: role.front, kind: role.kind, name: role.name, pin: role.pin, defaultUp: role.defaultUp,
     permissionMode: claude ? role.permissionMode : null,
     tools: claude ? [...role.tools] : [],
+    disallowedTools: claude ? [...role.disallowedTools] : [],
     model: claude ? (choice ? choice.model : role.model) : null,
     modelSource: claude ? workload.modelSource ?? settings.model_source : null,
     promptRef: claude ? role.prompt : null,

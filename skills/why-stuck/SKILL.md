@@ -264,7 +264,7 @@ You cannot read solWrk's code. This is what it does.
   the file as it is at that moment, and a mistake made after the last `wrk check` shows
   up inside the pane, not in `wrk up`.
 - An agent becomes
-  `claude --name <name> --permission-mode <mode> --allowedTools <tools…> --append-system-prompt <prompt> [--settings <hooks>] [--model <model>] <boot turn>`.
+  `claude --name <name> --permission-mode <mode> --allowedTools <tools…> [--disallowedTools <tools…>] --append-system-prompt <prompt> [--settings <hooks>] [--model <model>] <boot turn>`.
   The operator's own Claude settings and the project's `.claude/settings.json` in `root`
   apply as well.
 - A shell role becomes `$SHELL -lc '<command>'`, or an interactive login shell when it

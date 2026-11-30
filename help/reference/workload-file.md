@@ -24,6 +24,7 @@ defaults:
   kind: claude
   permission_mode: acceptEdits
   tools: [Bash, Read, Write, Edit, Grep, Glob]
+  disallowed_tools: [Agent]
   model_source: claude
   model: null
 board:
@@ -69,6 +70,30 @@ presets:
 | `state` | no | Folders the cockpit may show, as `key: folder`. |
 | `roles` | yes | The list of roles. It must not be empty. |
 | `presets` | no | Layout buttons for the cockpit's bottom bar. |
+
+## Disallowed tools
+
+`tools` is the list of tools a role uses without asking. It takes no tool away: a role
+can still reach every other tool, and some need no permission at all. `disallowed_tools`
+is the list of tools the role cannot use, passed to Claude as `--disallowedTools`.
+
+The default is `[Agent]`, the tool that starts subagents. In a workload the roles are
+the team: a role that starts subagents of its own does work that no pane, board row or
+activity mark shows. To let a role start them, give it an empty list:
+
+```yaml
+defaults:
+  disallowed_tools: [Agent]      # the default, written out
+roles:
+  - id: research
+    prompt: prompts/research.md
+    disallowed_tools: []         # this role may start subagents
+```
+
+With an empty list the flag is left out. A name that the Claude build in use does not
+know is ignored by it: an older Claude Code calls the same tool `Task`, so a workload
+that runs one through `claude_command` sets `disallowed_tools: [Task]`. Skills are not
+workload roles and are not affected.
 
 ## Workspace groups
 
@@ -174,6 +199,7 @@ If the log file cannot be written, the role starts all the same and `wrk` says
 | `kind` | `claude` | `claude` or `shell`. |
 | `permission_mode` | `acceptEdits` | The Claude permission mode. All Claude roles of one workload must use the same one. |
 | `tools` | `[Bash, Read, Write, Edit, Grep, Glob]` | The allowed tools. |
+| `disallowed_tools` | `[Agent]` | The tools a role cannot use at all. See "Disallowed tools" below. |
 | `model_source` | the app setting `model_source` | `claude` or `local`: where the Claude roles of this workload find their model. `claude` is Claude Code's own models. `local` is the local model server of the [app settings](configuration.md#models), which Claude Code then talks to instead. One choice for the whole workload. |
 | `model` | none | The model of every role that names none: a model of the source above. Without it, under `claude`, Claude uses its own default; under `local`, the app setting `local_model` is used. |
 
@@ -210,6 +236,7 @@ of the same name.
 | `prompt` | claude | Required. `builtin:<name>` or a file path. |
 | `boot` | claude | The first message: `builtin:<name>`, a file path, or inline text. |
 | `tools` | claude | The allowed tools of this role. |
+| `disallowed_tools` | claude | The tools this role cannot use at all, instead of the list in `defaults`. `[]` takes none away. |
 | `permission_mode` | claude | Must be equal for all Claude roles. |
 | `model` | claude | The model of this role: a model of the workload's model source. Default from `defaults`. |
 | `command` | shell | The command to run. Without it the role is an interactive login shell. |

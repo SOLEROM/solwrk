@@ -160,8 +160,10 @@ export function SettingsForm({ data, inherited, local, apply, stamp }: {
 const MODES = ['default', 'acceptEdits', 'plan'] as const;
 const KINDS = ['claude', 'shell'] as const;
 const LAYOUTS = ['mgr-wide', 'grid', 'all', 'knowledge'] as const;
-const CLAUDE_ONLY = ['prompt', 'boot', 'tools', 'permission_mode', 'model', 'claude_command'];
+const CLAUDE_ONLY = ['prompt', 'boot', 'tools', 'disallowed_tools', 'permission_mode', 'model', 'claude_command'];
 const DEFAULT_TOOLS = 'Bash, Read, Write, Edit, Grep, Glob';
+const DEFAULT_DISALLOWED = 'Agent';
+const DISALLOWED_DESC = 'Tools the agent cannot use at all, one per line. Default: Agent, so that a role starts no subagents of its own. Leave the field empty to take none away; reset goes back to the default.';
 
 function freshName(taken: string[], base: string): string {
   for (let n = 1; ; n++) {
@@ -214,6 +216,8 @@ function RoleCard({ role, index, count, defaults, apply, ctx }: { role: unknown;
         <AreaInput label="Boot turn" value={role.boot} onChange={(v) => edit('boot', v)} />)}
       {row('tools', 'Tools', 'Tools the agent may use without asking, one per line.',
         <ListInput label="Tools" items={asList(role.tools)} placeholder={`default: ${asList(defaults.tools).join(', ') || DEFAULT_TOOLS}`} onChange={(v) => edit('tools', v)} />)}
+      {row('disallowed_tools', 'Disallowed tools', DISALLOWED_DESC,
+        <ListInput label="Disallowed tools" items={asList(role.disallowed_tools)} placeholder={Array.isArray(role.disallowed_tools) ? 'none' : `default: ${Array.isArray(defaults.disallowed_tools) ? asList(defaults.disallowed_tools).join(', ') || 'none' : DEFAULT_DISALLOWED}`} onChange={(v) => edit('disallowed_tools', v ?? [])} />)}
       {row('permission_mode', 'Permission mode', 'All Claude roles of one workload must use the same mode.',
         <SelectInput label="Permission mode" value={role.permission_mode} options={MODES} fallback={`default (${shownText(defaults.permission_mode) || 'acceptEdits'})`} onChange={(v) => edit('permission_mode', v)} />)}
       {row('model', 'Model', `The model this agent runs with, from the workload's model source (${SOURCE_LABELS[ctx.source]}; see Defaults). Not set: the default.`,
@@ -312,6 +316,7 @@ export function WorkloadForm({ data, apply }: { data: unknown; apply: Apply }): 
         {sub('defaults', defaults, 'kind', 'Kind', '', (v, set) => <SelectInput label="Default kind" value={v} options={KINDS} fallback="default (claude)" onChange={set} />)}
         {sub('defaults', defaults, 'permission_mode', 'Permission mode', '', (v, set) => <SelectInput label="Default permission mode" value={v} options={MODES} fallback="default (acceptEdits)" onChange={set} />)}
         {sub('defaults', defaults, 'tools', 'Tools', 'Tools an agent may use without asking, one per line.', (v, set) => <ListInput label="Default tools" items={asList(v)} placeholder={`default: ${DEFAULT_TOOLS}`} onChange={set} />)}
+        {sub('defaults', defaults, 'disallowed_tools', 'Disallowed tools', DISALLOWED_DESC, (v, set) => <ListInput label="Default disallowed tools" items={asList(v)} placeholder={Array.isArray(v) ? 'none' : `default: ${DEFAULT_DISALLOWED}`} onChange={(next) => set(next ?? [])} />)}
         <Row label="Model source" name="defaults.model_source" set={defaults.model_source !== undefined} onReset={() => edit(['defaults', 'model_source'], undefined)}
           desc="Where the agents of this workload find their model: Claude Code's own models, or a model on this host (the local model server of the app settings) that Claude Code talks to instead. It decides which models the lists below and in the roles offer. Not set: the app setting. Takes effect when a role is next started."
           warn={listProblem(models, failed, ctx.source)}>

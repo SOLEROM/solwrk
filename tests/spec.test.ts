@@ -23,13 +23,14 @@ describe('workload spec', () => {
     const argv = launchArgv(w, w.roles.find((r) => r.id === 'wrk-alpha')!, { SOLWRK_CLAUDE: 'claude' });
     expect(argv.slice(0, 5)).toEqual(['claude', '--name', 'wrk-alpha', '--permission-mode', 'acceptEdits']);
     expect(argv.slice(5, 12)).toEqual(['--allowedTools', 'Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob']);
-    expect(argv[12]).toBe('--append-system-prompt');
-    expect(argv[13]).toContain('pinned to ONE front:\n**alpha**');
-    expect(argv[14]).toMatch(/^BOOT: You are `wrk-alpha`/);
+    expect(argv.slice(12, 14)).toEqual(['--disallowedTools', 'Agent']);
+    expect(argv[14]).toBe('--append-system-prompt');
+    expect(argv[15]).toContain('pinned to ONE front:\n**alpha**');
+    expect(argv[16]).toMatch(/^BOOT: You are `wrk-alpha`/);
     expect(argv.join(' ')).not.toMatch(/\{\{/);
     const ask = launchArgv(w, w.roles.find((r) => r.id === 'ask')!, {});
     expect(ask.slice(5, 8)).toEqual(['--allowedTools', 'Read', 'Grep']);
-    expect(ask).toHaveLength(10); // no boot turn declared
+    expect(ask).toHaveLength(12); // no boot turn declared
     expect(launchArgv(w, w.roles.find((r) => r.id === 'sh')!, { SHELL: '/bin/sh' })).toEqual(['/bin/sh', '-lc', 'PATH="${WRK_BIN:+$WRK_BIN:}$PATH"; export PATH; exec sh']);
   });
 
@@ -80,14 +81,36 @@ describe('workload spec', () => {
     expect(bad('title_side: top')).toThrow(/title_side/);
   });
 
+  it('takes the Agent tool away from every Claude role unless the file says otherwise', () => {
+    const flag = (yaml: string, id: string): string[] => {
+      const w = parse(yaml);
+      const argv = launchArgv(w, w.roles.find((r) => r.id === id)!, {});
+      const at = argv.indexOf('--disallowedTools');
+      return at < 0 ? [] : argv.slice(at + 1, argv.indexOf('--append-system-prompt'));
+    };
+    expect(parse(TEAM).roles.find((r) => r.id === 'ask')!.disallowedTools).toEqual(['Agent']);
+    expect(flag(TEAM, 'ask')).toEqual(['Agent']);
+    // the defaults of the file replace the built-in list, a role replaces the defaults
+    const own = TEAM.replace('root: .', 'root: .\ndefaults:\n  disallowed_tools: [Agent, WebFetch]').replace('tools: [Read, Grep]', 'tools: [Read, Grep], disallowed_tools: [Task]');
+    expect(flag(own, 'mgr')).toEqual(['Agent', 'WebFetch']);
+    expect(flag(own, 'ask')).toEqual(['Task']);
+    // an empty list: no flag at all, so the role may start subagents
+    const open = TEAM.replace('tools: [Read, Grep]', 'tools: [Read, Grep], disallowed_tools: []');
+    const w = parse(open);
+    expect(launchArgv(w, w.roles.find((r) => r.id === 'ask')!, {})).not.toContain('--disallowedTools');
+    expect(flag(open, 'mgr')).toEqual(['Agent']);
+    expect(() => parse('name: x\nroles: [{id: a, kind: shell, disallowed_tools: [Agent]}]\n')).toThrow(/disallowed_tools does not apply to a shell role/);
+    expect(() => parse('name: x\nroles: [{id: a, prompt: "builtin:ask", disallowed_tools: ["--settings"]}]\n')).toThrow(/must be a tool name/);
+  });
+
   it('adds the activity hooks to a Claude role only when the workload asks for them', () => {
     const w = parse(TEAM.replace('root: .', 'root: .\nactivity_hooks: true'));
     expect(parse(TEAM).activityHooks).toBe(false);
     expect(w.activityHooks).toBe(true);
     const argv = launchArgv(w, w.roles.find((r) => r.id === 'ask')!, {});
-    expect(argv).toHaveLength(12);
-    expect(argv[10]).toBe('--settings');
-    const settings = JSON.parse(argv[11]);
+    expect(argv).toHaveLength(14);
+    expect(argv[12]).toBe('--settings');
+    const settings = JSON.parse(argv[13]);
     expect(Object.keys(settings)).toEqual(['hooks']); // nothing but hooks: permissions and tools stay as the role says
     expect(settings.hooks.UserPromptSubmit[0].hooks[0].command).toMatch(/runner\/activity-hook\.sh' prompt$/);
     expect(launchArgv(w, w.roles.find((r) => r.id === 'sh')!, { SHELL: '/bin/sh' })).toHaveLength(3);

@@ -29,6 +29,9 @@ function Facts({ role }: { role: RoleDef }): React.ReactElement {
       ? <><code>{role.model}</code>{role.modelSource === 'local' && <span className="dim"> a local model, run through Claude Code</span>}</>
       : role.modelSource === 'local' ? <span className="dim">none: a local model must be named</span> : <span className="dim">Claude's default (no model in the file)</span>],
     ['Tools', role.tools.map((t) => <span key={t} className="skill-tool">{t}</span>)],
+    ['Disallowed tools', role.disallowedTools.length > 0
+      ? role.disallowedTools.map((t) => <span key={t} className="skill-tool">{t}</span>)
+      : <span className="dim">none</span>],
   ] : [
     ['Runs', role.command ? <code>{role.command}</code> : <span className="dim">a login shell in the workload root; no Claude in it</span>],
   ];

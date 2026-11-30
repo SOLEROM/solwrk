@@ -27,6 +27,7 @@ describe('wrk against a real tmux server', () => {
     expect(text).toContain('name=wrk-alpha');
     expect(text).toContain('mode=acceptEdits');
     expect(text).toContain('tools= Bash Read Write Edit Grep Glob');
+    expect(text).toContain('disallowed= Agent');
     expect(text).toContain('WRK_ROLE=wrk-alpha WRK_FRONT=alpha');
     expect(text).toMatch(/cwd=.*\/project/);
     expect(state('wrk-beta')).toBe('missing');

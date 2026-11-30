@@ -16,7 +16,7 @@ A role is one terminal. There are two kinds.
 A Claude role is started like this:
 
 ```
-claude --name <name> --permission-mode <mode> --allowedTools <tools…> --append-system-prompt <prompt> [--model <m>] <boot turn>
+claude --name <name> --permission-mode <mode> --allowedTools <tools…> [--disallowedTools <tools…>] --append-system-prompt <prompt> [--model <m>] <boot turn>
 ```
 
 With the model source `local`, the same command gets the address of the local model

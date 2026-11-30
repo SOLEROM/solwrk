@@ -31,7 +31,7 @@ describe('the roles of a workload, as defined', () => {
   it('names the long texts in the command line instead of showing them', () => {
     const [mgr, , sh] = demo().roles;
     expect(mgr.launch).toBe(
-      'claude --name demo-mgr --permission-mode acceptEdits --allowedTools Bash Read Write Edit Grep Glob --append-system-prompt <prompt> --settings <activity hooks> <boot turn>');
+      'claude --name demo-mgr --permission-mode acceptEdits --allowedTools Bash Read Write Edit Grep Glob --disallowedTools Agent --append-system-prompt <prompt> --settings <activity hooks> <boot turn>');
     expect(sh).toMatchObject({ kind: 'shell', name: 'sh', permissionMode: null, tools: [], prompt: null, boot: null, promptRef: null });
     expect(sh.launch).toBe('login shell ($SHELL -i)');
   });
@@ -51,7 +51,7 @@ describe('the roles of a workload, as defined', () => {
     it('keeps what a role sets for itself, and a role without a boot turn', () => {
       const ask = view().roles[1];
       expect(ask).toMatchObject({ tools: ['Read', 'Grep'], bootRef: null, bootSource: null, boot: null });
-      expect(ask.launch).toBe('claude --name ask --permission-mode acceptEdits --allowedTools Read Grep --append-system-prompt <prompt>');
+      expect(ask.launch).toBe('claude --name ask --permission-mode acceptEdits --allowedTools Read Grep --disallowedTools Agent --append-system-prompt <prompt>');
     });
 
     it('shows a shell role by its command', () => {

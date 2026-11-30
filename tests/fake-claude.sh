@@ -8,6 +8,7 @@ while [ $# -gt 0 ]; do
     --model) echo "model=$2"; shift 2 ;;
     --append-system-prompt) echo "prompt-bytes=${#2}"; shift 2 ;;
     --allowedTools) shift; tools=""; while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do tools="$tools $1"; shift; done; echo "tools=$tools" ;;
+    --disallowedTools) shift; denied=""; while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do denied="$denied $1"; shift; done; echo "disallowed=$denied" ;;
     *) echo "boot=${1:0:40}"; shift ;;
   esac
 done

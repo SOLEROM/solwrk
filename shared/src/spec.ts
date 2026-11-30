@@ -25,6 +25,8 @@ export interface RoleSpec {
   prompt: string | null;
   boot: string | null;
   tools: string[];
+  /** Tools the role cannot use at all (`--disallowedTools`). Empty: none is taken away. */
+  disallowedTools: string[];
   permissionMode: string;
   model: string | null;
   command: string | null;
@@ -78,10 +80,10 @@ export class SpecError extends Error {}
 
 const TOP_KEYS = ['name', 'base', 'root', 'name_prefix', 'activity_hooks', 'output_log', 'output_log_max_kb', 'claude_command', 'defaults', 'board', 'state', 'roles', 'presets'];
 const CLAUDE_COMMAND = /^[A-Za-z0-9./][A-Za-z0-9._/+-]{0,127}$/;
-const DEFAULT_KEYS = ['kind', 'permission_mode', 'tools', 'model_source', 'model'];
+const DEFAULT_KEYS = ['kind', 'permission_mode', 'tools', 'disallowed_tools', 'model_source', 'model'];
 const BOARD_KEYS = ['file', 'fields', 'status_enum', 'front_field', 'columns'];
 const ROLE_KEYS = [
-  'id', 'kind', 'prompt', 'boot', 'tools', 'permission_mode', 'model', 'command', 'claude_command', 'pin',
+  'id', 'kind', 'prompt', 'boot', 'tools', 'disallowed_tools', 'permission_mode', 'model', 'command', 'claude_command', 'pin',
   'title_side', 'title_color', 'border_color', 'border_width', 'bgcolor',
   'fronts', 'default_up',
 ];
@@ -94,6 +96,11 @@ const DEFAULT_FIELDS = [
 const DEFAULT_STATUS = ['open', 'claimed', 'blocked', 'done', 'dropped'];
 const DEFAULT_COLUMNS = ['status', 'priority', 'target', 'objective', 'id', 'title'];
 const DEFAULT_TOOLS = ['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob'];
+/**
+ * Taken away unless the file says otherwise: a role that starts subagents of its own does work
+ * that no pane, board row or activity mark shows. The roles are the team.
+ */
+export const DEFAULT_DISALLOWED_TOOLS = ['Agent'];
 const TOOL = /^[A-Za-z][A-Za-z0-9_]*(\([^)]*\))?$/;
 /** A color of a role's panel: `#rgb` or `#rrggbb`. It goes into the page's styles, so nothing else passes. */
 export const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
@@ -235,6 +242,7 @@ export function parseWorkload(text: string, file: string): Workload {
   const defMode = c.str(['defaults', 'permission_mode'], d.permission_mode, 'acceptEdits');
   if (!MODE.test(defMode)) c.fail(['defaults', 'permission_mode'], 'is not a permission mode name');
   const defTools = c.list(['defaults', 'tools'], d.tools, DEFAULT_TOOLS, TOOL, 'tool name');
+  const defDisallowed = c.list(['defaults', 'disallowed_tools'], d.disallowed_tools, DEFAULT_DISALLOWED_TOOLS, TOOL, 'tool name');
   const modelSource = d.model_source === undefined || d.model_source === null ? null : c.oneOf<ModelSource>(['defaults', 'model_source'], d.model_source, MODEL_SOURCES);
   const defModel = d.model === undefined || d.model === null ? null : c.str(['defaults', 'model'], d.model);
 
@@ -292,6 +300,7 @@ export function parseWorkload(text: string, file: string): Workload {
     const borderWidth = r.border_width === undefined || r.border_width === null ? null : c.int([...p, 'border_width'], r.border_width, 1, 0, 5);
     const bgcolor = color('bgcolor');
     const tools = c.list([...p, 'tools'], r.tools, defTools, TOOL, 'tool name');
+    const disallowedTools = c.list([...p, 'disallowed_tools'], r.disallowed_tools, defDisallowed, TOOL, 'tool name');
     const mode = c.str([...p, 'permission_mode'], r.permission_mode, defMode);
     if (!MODE.test(mode)) c.fail([...p, 'permission_mode'], 'is not a permission mode name');
     const model = r.model === undefined ? defModel : r.model === null ? null : c.str([...p, 'model'], r.model);
@@ -300,7 +309,7 @@ export function parseWorkload(text: string, file: string): Workload {
     const prompt = r.prompt === undefined ? null : c.str([...p, 'prompt'], r.prompt);
     const boot = r.boot === undefined ? null : c.str([...p, 'boot'], r.boot);
     if (kind === 'shell') {
-      for (const key of ['prompt', 'boot', 'tools', 'permission_mode', 'model', 'claude_command']) {
+      for (const key of ['prompt', 'boot', 'tools', 'disallowed_tools', 'permission_mode', 'model', 'claude_command']) {
         if (r[key] !== undefined) c.fail([...p, key], 'does not apply to a shell role');
       }
     } else {
@@ -308,7 +317,7 @@ export function parseWorkload(text: string, file: string): Workload {
       if (prompt === null) c.fail(p, 'needs a prompt (for example `prompt: builtin:worker`)');
     }
     const roleFronts = c.list([...p, 'fronts'], r.fronts, [], FRONT_ID, 'front id');
-    const common = { base, kind, prompt, boot, tools, permissionMode: mode, model, command, claudeCommand: roleClaudeCommand, pin, titleSide, titleColor, borderColor, borderWidth, bgcolor };
+    const common = { base, kind, prompt, boot, tools, disallowedTools, permissionMode: mode, model, command, claudeCommand: roleClaudeCommand, pin, titleSide, titleColor, borderColor, borderWidth, bgcolor };
     if (roleFronts.length === 0) {
       if (r.fronts !== undefined) c.fail([...p, 'fronts'], 'must not be empty');
       const defaultUp = c.bool([...p, 'default_up'], r.default_up, true);
@@ -438,6 +447,8 @@ export function launchArgv(workload: Workload, role: RoleSpec, env: NodeJS.Proce
     '--name', role.name,
     '--permission-mode', role.permissionMode,
     '--allowedTools', ...role.tools,
+    // Allowed tools are only not asked about; a tool is out of reach only when it is named here.
+    ...(role.disallowedTools.length > 0 ? ['--disallowedTools', ...role.disallowedTools] : []),
     '--append-system-prompt', prompt,
   ];
   // Hooks only: the settings files of the user and the project still apply.

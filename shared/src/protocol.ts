@@ -301,6 +301,8 @@ export interface RoleDef {
   /** Claude roles only; a shell role has no tools, mode or model. */
   permissionMode: string | null;
   tools: string[];
+  /** Tools the role cannot use at all. Empty for a shell role, or when none is taken away. */
+  disallowedTools: string[];
   /** The model the role would start with now. Null: none named, so Claude's own default. */
   model: string | null;
   /** Where that model is found: Claude Code's own, or the local model server. Null for a shell role. */
