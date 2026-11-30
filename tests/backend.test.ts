@@ -467,6 +467,14 @@ describe('read-only file views', () => {
     expect((await call('POST', `${base}/rename`, { body: { from: 'gone', to: 'x' } })).status).toBe(404);
     expect((await call('POST', `${base}/rename`, { body: { from: 'narrow', to: 'Slim / 2' } })).json.data.map((l: { name: string }) => l.name)).toEqual(['Wide view', 'Slim / 2']);
 
+    const order = async (body: object) => call('POST', `${base}/reorder`, { body });
+    expect((await order({ name: 'Slim / 2', direction: -1 })).json.data.map((l: { name: string }) => l.name)).toEqual(['Slim / 2', 'Wide view']);
+    expect((await call('GET', base)).json.data.map((l: { name: string }) => l.name)).toEqual(['Slim / 2', 'Wide view']);
+    expect((await order({ name: 'Slim / 2', direction: -1 })).status).toBe(400); // already first
+    expect((await order({ name: 'Slim / 2', direction: 2 })).status).toBe(400);
+    expect((await order({ name: 'gone', direction: 1 })).status).toBe(404);
+    expect((await order({ name: 'slim / 2', direction: 1 })).json.data.map((l: { name: string }) => l.name)).toEqual(['Wide view', 'Slim / 2']);
+
     expect((await call('POST', `${base}/remove`, { body: { name: 'gone' } })).status).toBe(404);
     expect((await call('POST', `${base}/remove`, { body: { name: 'Wide view' } })).json.data.map((l: { name: string }) => l.name)).toEqual(['Slim / 2']);
     expect(JSON.parse(readFileSync(join(dir, 'state', 'layouts', 'named.named-t.json'), 'utf8')).layouts).toHaveLength(1);

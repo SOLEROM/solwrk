@@ -101,9 +101,10 @@ export function LayoutActions({ workload }: { workload: string }): React.ReactEl
 
 type RowMode = NonNullable<LayoutsDialog['mode']>;
 
-function Row({ workload, layout, others, reserved, mode, busy, onMode, run, onApply }: {
+function Row({ workload, layout, others, reserved, mode, busy, onMode, run, onApply, index, count }: {
   workload: string; layout: NamedLayoutInfo; others: string[]; reserved: string[]; mode: RowMode | null; busy: boolean;
   onMode: (mode: RowMode | null) => void; run: (work: Promise<unknown>, done?: string) => void; onApply: () => void;
+  index: number; count: number;
 }): React.ReactElement {
   const [to, setTo] = useState(layout.name);
   useEffect(() => { if (mode === 'rename') setTo(layout.name); }, [mode, layout.name]);
@@ -142,8 +143,15 @@ function Row({ workload, layout, others, reserved, mode, busy, onMode, run, onAp
       </li>
     );
   }
+  const reorder = (direction: -1 | 1): void => {
+    run(api.post<NamedLayoutInfo[]>(`${url(workload)}/reorder`, { name: layout.name, direction }).then((items) => setList(workload, items)));
+  };
   return (
     <li>
+      <span className="reorder-buttons">
+        <button disabled={busy || index === 0} title="Move up" onClick={() => reorder(-1)}>&#x25B2;</button>
+        <button disabled={busy || index === count - 1} title="Move down" onClick={() => reorder(1)}>&#x25BC;</button>
+      </span>
       <span className="name" title={layout.name}>{layout.name}</span>
       <span className="at">{savedAt(layout.at)}</span>
       <button disabled={busy} title="Show this arrangement" onClick={onApply}>Apply</button>
@@ -219,12 +227,13 @@ export function LayoutsDialogView({ workload, reserved }: { workload: string; re
           ? <p className="none">{named?.workload === workload ? 'No named layouts yet.' : 'Loading…'}</p>
           : (
             <ul className="layout-list">
-              {items.map((l) => (
+              {items.map((l, i) => (
                 <Row key={l.name} workload={workload} layout={l} reserved={reserved} busy={busy}
                   others={items.filter((o) => o !== l).map((o) => o.name)}
                   mode={dialog.name !== undefined && dialog.mode !== undefined && sameName(dialog.name, l.name) ? dialog.mode : null}
                   onMode={(mode) => setMode(l.name, mode)} run={run}
-                  onApply={() => run(applyNamed(workload, l.name), undefined, close)} />
+                  onApply={() => run(applyNamed(workload, l.name), undefined, close)}
+                  index={i} count={items.length} />
               ))}
             </ul>
           ))}

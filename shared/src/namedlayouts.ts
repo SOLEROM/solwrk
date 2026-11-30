@@ -81,6 +81,19 @@ export function removeLayout(store: NamedStore, name: unknown): StoreResult {
   return { ok: true, store: { layouts: store.layouts.filter((l) => l !== existing) } };
 }
 
+/** Move a layout one place up (-1) or down (1) in the list. */
+export function reorderLayout(store: NamedStore, name: unknown, direction: -1 | 1): StoreResult {
+  const existing = findLayout(store, name);
+  if (!existing) return fail('missing', `There is no layout named "${cleanName(name)}".`);
+  const index = store.layouts.indexOf(existing);
+  const target = index + direction;
+  if (target < 0 || target >= store.layouts.length) return fail('invalid', 'The layout is already at that end of the list.');
+  const layouts = [...store.layouts];
+  layouts[index] = layouts[target];
+  layouts[target] = existing;
+  return { ok: true, store: { layouts } };
+}
+
 /** The content of a file of named layouts. The file is outside data: what does not fit is dropped. */
 export function readStore(value: unknown): NamedStore {
   const list = (value as { layouts?: unknown } | null)?.layouts;

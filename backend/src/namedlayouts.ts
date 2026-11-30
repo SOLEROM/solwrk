@@ -4,7 +4,7 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import {
-  findLayout, infos, migrateLegacy, putLayout, readStore, removeLayout, renameLayout,
+  findLayout, infos, migrateLegacy, putLayout, readStore, removeLayout, renameLayout, reorderLayout,
   type LayoutErrorCode, type NamedLayoutInfo, type NamedStore, type StoreResult,
 } from '../../shared/src/namedlayouts.js';
 import { ensureDir } from '../../shared/src/paths.js';
@@ -111,5 +111,9 @@ export class NamedLayouts {
 
   remove(workload: string, name: unknown): Promise<NamedLayoutInfo[]> {
     return this.change(workload, (store) => removeLayout(store, name));
+  }
+
+  reorder(workload: string, name: unknown, direction: -1 | 1): Promise<NamedLayoutInfo[]> {
+    return this.change(workload, (store) => reorderLayout(store, name, direction));
   }
 }

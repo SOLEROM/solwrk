@@ -320,7 +320,7 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
 
   // The layouts saved under a name, several per workload. Names travel in the query or the
   // body, never in the path: they are free text.
-  type NamedBody = { name?: unknown; layout?: unknown; overwrite?: unknown; from?: unknown; to?: unknown } | null;
+  type NamedBody = { name?: unknown; layout?: unknown; overwrite?: unknown; from?: unknown; to?: unknown; direction?: unknown } | null;
   const workloadOf = (id: string): string => {
     if (!LAYOUT_WORKLOAD.test(id)) throw new NamedLayoutError('bad workload name', 400);
     return id;
@@ -334,6 +334,11 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
     ok(await named.rename(workloadOf(req.params.workload), req.body?.from, req.body?.to)));
   app.post<{ Params: { workload: string }; Body: NamedBody }>('/api/named-layouts/:workload/remove', async (req) =>
     ok(await named.remove(workloadOf(req.params.workload), req.body?.name)));
+  app.post<{ Params: { workload: string }; Body: NamedBody }>('/api/named-layouts/:workload/reorder', async (req) => {
+    const direction = req.body?.direction;
+    if (direction !== -1 && direction !== 1) throw new NamedLayoutError('direction must be -1 or 1', 400);
+    return ok(await named.reorder(workloadOf(req.params.workload), req.body?.name, direction));
+  });
 
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
     if (err instanceof NamedLayoutError) return reply.send(fail(reply, err.status, err.message));

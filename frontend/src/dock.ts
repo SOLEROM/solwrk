@@ -374,6 +374,13 @@ function dropAssistPanels(): void {
 }
 export const closePanel = (id: string): void => dock?.getPanel(id)?.api.close();
 
+/** Close every panel in the workspace, giving the user a blank slate to open panels on demand. */
+export function clearAll(): void {
+  if (!dock || !loaded) return;
+  setHidden([]);
+  dock.clear();
+}
+
 /** The panels in reading order: the groups left to right and top to bottom, the tabs of each in their order. */
 function panelsInOrder(): string[] {
   if (!dock) return [];

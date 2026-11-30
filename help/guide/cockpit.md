@@ -602,6 +602,8 @@ and **Manage (N)…** open the list with all of them.
 | Replace a layout with the current arrangement | **Replace** on its row in the list, then **Replace** again to confirm. Typing its name into the save field leads to the same question. |
 | Rename a layout | **Rename** on its row, type the new name, Enter. |
 | Delete a layout | **Delete** on its row, then **Delete** again to confirm. It cannot be brought back. |
+| Change the order of the layouts | **▲** or **▼** on its row in the list moves it one place. The buttons on the bar follow the order of the list. |
+| Close every panel | **Clear all** on the bottom bar. It starts and stops nothing: the roles keep running and open again from the tree. |
 
 A right-click on a layout's button on the bar offers the same actions for that layout.
 

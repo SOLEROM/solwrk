@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   LAYOUTS_MAX, MIGRATED_NAME, NAME_MAX, barSplit, cleanName, findLayout, infos, migrateLegacy, nameProblem,
-  putLayout, readStore, removeLayout, renameLayout, type NamedStore,
+  putLayout, readStore, removeLayout, renameLayout, reorderLayout, type NamedStore,
 } from '../shared/src/namedlayouts.js';
 
 const layout = (tag: string): object => ({ grid: { root: tag }, panels: { [tag]: {} }, hidden: [] });
@@ -90,6 +90,18 @@ describe('the named layouts of one workload', () => {
     const res = removeLayout(store('a', 'b'), 'A');
     expect(res.ok && names(res.store)).toEqual(['b']);
     expect(removeLayout(store('a'), 'b')).toMatchObject({ ok: false, code: 'missing' });
+  });
+
+  it('moves one a place up or down, and not past the ends', () => {
+    const s = store('a', 'b', 'c');
+    const down = reorderLayout(s, 'A', 1);
+    expect(down.ok && names(down.store)).toEqual(['b', 'a', 'c']);
+    const up = reorderLayout(s, 'c', -1);
+    expect(up.ok && names(up.store)).toEqual(['a', 'c', 'b']);
+    expect(names(s)).toEqual(['a', 'b', 'c']); // the store given is not changed
+    expect(reorderLayout(s, 'a', -1)).toMatchObject({ ok: false, code: 'invalid' });
+    expect(reorderLayout(s, 'c', 1)).toMatchObject({ ok: false, code: 'invalid' });
+    expect(reorderLayout(s, 'zzz', 1)).toMatchObject({ ok: false, code: 'missing' });
   });
 
   it('finds a layout whatever the case, with its hidden panels as stored', () => {

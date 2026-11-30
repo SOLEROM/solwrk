@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { INPUT_HINT, layoutHint } from '../../shared/src/layouthint.js';
 import { topBarCounts, workloadCrumb } from '../../shared/src/runstate.js';
 import { adoptTokenFromUrl, api, getToken, setToken, whenSignedOut } from './api.js';
-import { applyPreset, mountDock, presetsOf, restoreInitial } from './dock.js';
+import { applyPreset, clearAll, mountDock, presetsOf, restoreInitial } from './dock.js';
 import { LayoutActions, LayoutsDialogView, NamedLayoutButtons } from './Layouts.js';
 import { NotifySwitch, startNotifications } from './notify.js';
 import { AssistPanel } from './panels.js';
@@ -200,6 +200,7 @@ export function App(): React.ReactElement {
         {active && !active.error && <NamedLayoutButtons workload={active.id} />}
         <span className="spacer" />
         {active && !active.error && <LayoutActions workload={active.id} />}
+        {active && !empty && <button title="Close all panels for a clean workspace" onClick={clearAll}>Clear all</button>}
         {saveHint && <span className={`hint ${saveHint.bad ? 'bad' : ''}`} role="status" title={saveHint.title}>{saveHint.text}</span>}
         {paletteKey && <span className="hint keys-hint" title="The command palette: every command, role and layout by typing. Help › Keyboard shortcuts shows the rest; Config › Keyboard shortcuts changes them."><Keys combo={paletteKey} /> commands</span>}
         <span className="hint" title="What you type goes to the terminal of the panel that has the focus, never to several at once.">{INPUT_HINT}</span>
