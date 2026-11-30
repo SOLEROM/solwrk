@@ -28,6 +28,8 @@ export interface RoleSpec {
   permissionMode: string;
   model: string | null;
   command: string | null;
+  /** The command that starts Claude for this role only (`claude_command` on the role). Null: the workload's. */
+  claudeCommand: string | null;
   pin: boolean;
   defaultUp: boolean;
 }
@@ -71,7 +73,7 @@ const CLAUDE_COMMAND = /^[A-Za-z0-9./][A-Za-z0-9._/+-]{0,127}$/;
 const DEFAULT_KEYS = ['kind', 'permission_mode', 'tools', 'model_source', 'model'];
 const BOARD_KEYS = ['file', 'fields', 'status_enum', 'front_field', 'columns'];
 const ROLE_KEYS = [
-  'id', 'kind', 'prompt', 'boot', 'tools', 'permission_mode', 'model', 'command', 'pin',
+  'id', 'kind', 'prompt', 'boot', 'tools', 'permission_mode', 'model', 'command', 'claude_command', 'pin',
   'fronts', 'default_up',
 ];
 const PRESET_KEYS = ['name', 'layout'];
@@ -208,13 +210,13 @@ export function parseWorkload(text: string, file: string): Workload {
   // The limit is checked also while the log is off, so that turning it on cannot fail on it.
   const logMaxKb = c.int(['output_log_max_kb'], top.output_log_max_kb, OUTPUT_LOG.defKb, OUTPUT_LOG.minKb, OUTPUT_LOG.maxKb);
   const outputLog = c.bool(['output_log'], top.output_log, false) ? { maxKb: logMaxKb } : null;
-  let claudeCommand: string | null = null;
-  if (top.claude_command !== undefined && top.claude_command !== null) {
-    claudeCommand = c.str(['claude_command'], top.claude_command);
-    if (!CLAUDE_COMMAND.test(claudeCommand)) {
-      c.fail(['claude_command'], 'must be a command name or path (letters, digits, "." "_" "/" "+" "-")');
-    }
-  }
+  const claudeCommandAt = (path: Path, value: unknown): string | null => {
+    if (value === undefined || value === null) return null;
+    const command = c.str(path, value);
+    if (!CLAUDE_COMMAND.test(command)) c.fail(path, 'must be a command name or path (letters, digits, "." "_" "/" "+" "-")');
+    return command;
+  };
+  const claudeCommand = claudeCommandAt(['claude_command'], top.claude_command);
 
   const d = top.defaults === undefined ? {} : c.keys(['defaults'], top.defaults, DEFAULT_KEYS);
   const defKind = c.oneOf<RoleKind>(['defaults', 'kind'], d.kind, ['claude', 'shell'], 'claude');
@@ -271,10 +273,11 @@ export function parseWorkload(text: string, file: string): Workload {
     if (!MODE.test(mode)) c.fail([...p, 'permission_mode'], 'is not a permission mode name');
     const model = r.model === undefined ? defModel : r.model === null ? null : c.str([...p, 'model'], r.model);
     const command = r.command === undefined ? null : c.str([...p, 'command'], r.command);
+    const roleClaudeCommand = claudeCommandAt([...p, 'claude_command'], r.claude_command);
     const prompt = r.prompt === undefined ? null : c.str([...p, 'prompt'], r.prompt);
     const boot = r.boot === undefined ? null : c.str([...p, 'boot'], r.boot);
     if (kind === 'shell') {
-      for (const key of ['prompt', 'boot', 'tools', 'permission_mode', 'model']) {
+      for (const key of ['prompt', 'boot', 'tools', 'permission_mode', 'model', 'claude_command']) {
         if (r[key] !== undefined) c.fail([...p, key], 'does not apply to a shell role');
       }
     } else {
@@ -282,7 +285,7 @@ export function parseWorkload(text: string, file: string): Workload {
       if (prompt === null) c.fail(p, 'needs a prompt (for example `prompt: builtin:worker`)');
     }
     const roleFronts = c.list([...p, 'fronts'], r.fronts, [], FRONT_ID, 'front id');
-    const common = { base, kind, prompt, boot, tools, permissionMode: mode, model, command, pin };
+    const common = { base, kind, prompt, boot, tools, permissionMode: mode, model, command, claudeCommand: roleClaudeCommand, pin };
     if (roleFronts.length === 0) {
       if (r.fronts !== undefined) c.fail([...p, 'fronts'], 'must not be empty');
       const defaultUp = c.bool([...p, 'default_up'], r.default_up, true);
@@ -407,7 +410,7 @@ export function launchArgv(workload: Workload, role: RoleSpec, env: NodeJS.Proce
   }
   const { prompt, boot } = renderRole(workload, role);
   const argv = [
-    workload.claudeCommand || env.SOLWRK_CLAUDE || 'claude',
+    role.claudeCommand || workload.claudeCommand || env.SOLWRK_CLAUDE || 'claude',
     '--name', role.name,
     '--permission-mode', role.permissionMode,
     '--allowedTools', ...role.tools,

@@ -160,7 +160,7 @@ export function SettingsForm({ data, inherited, local, apply, stamp }: {
 const MODES = ['default', 'acceptEdits', 'plan'] as const;
 const KINDS = ['claude', 'shell'] as const;
 const LAYOUTS = ['mgr-wide', 'grid', 'all', 'knowledge'] as const;
-const CLAUDE_ONLY = ['prompt', 'boot', 'tools', 'permission_mode', 'model'];
+const CLAUDE_ONLY = ['prompt', 'boot', 'tools', 'permission_mode', 'model', 'claude_command'];
 const DEFAULT_TOOLS = 'Bash, Read, Write, Edit, Grep, Glob';
 
 function freshName(taken: string[], base: string): string {
@@ -220,6 +220,8 @@ function RoleCard({ role, index, count, defaults, apply, ctx }: { role: unknown;
         <ModelInput label="Model" value={role.model} options={modelOptions(ctx.models, ctx.source)}
           fallback={`default (${shownText(defaults.model) || noModel(ctx)})`} onChange={(v) => edit('model', v)} />,
         unlisted(ctx.models, ctx.source, role.model))}
+      {row('claude_command', 'Claude command', 'The command that starts the Claude session for this role, instead of the workload\'s claude_command. Takes effect when the role is next started.',
+        <TextInput label="Claude command" wide value={role.claude_command} placeholder="workload default" onChange={(v) => edit('claude_command', v)} />)}
       {row('command', 'Command', 'What the shell runs. Empty: an interactive login shell.',
         <TextInput label="Command" wide value={role.command} placeholder={'exec "$SHELL" -i'} onChange={(v) => edit('command', v)} />)}
       <Row label="Fronts" name="fronts" set={has('fronts')} onReset={() => edit('fronts', undefined)} desc="One role per front, one per line. Empty: a single role.">
@@ -282,6 +284,7 @@ export function WorkloadForm({ data, apply }: { data: unknown; apply: Apply }): 
           <NumberInput label="Output log size" value={data.output_log_max_kb} min={OUTPUT_LOG.minKb} max={OUTPUT_LOG.maxKb} unit={`kB per role · ${OUTPUT_LOG.minKb} to ${OUTPUT_LOG.maxKb}`}
             placeholder={String(OUTPUT_LOG.defKb)} onChange={(v) => edit(['output_log_max_kb'], v)} />
         </Row>
+        {top('claude_command', 'Claude command', 'The command that starts a Claude session for this workload\'s roles, instead of the default `claude`. Overrides the SOLWRK_CLAUDE environment variable. Takes effect when a role is next started.', 'claude')}
       </Section>
 
       <Section title="Defaults" desc="What a role gets when it does not say otherwise.">

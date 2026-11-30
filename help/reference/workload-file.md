@@ -173,6 +173,7 @@ of the same name.
 | `permission_mode` | claude | Must be equal for all Claude roles. |
 | `model` | claude | The model of this role: a model of the workload's model source. Default from `defaults`. |
 | `command` | shell | The command to run. Without it the role is an interactive login shell. |
+| `claude_command` | claude | The command that starts Claude for this role only, instead of the workload's `claude_command`. Same characters as the top-level key. |
 | `pin` | all | `true` keeps the role in the left column of the layouts. |
 | `fronts` | all | A list of fronts. The role becomes `<id>-<front>` for each. |
 | `default_up` | all | Without `fronts`: `true` or `false`, whether `wrk up` starts the role when no role is named (default `true`). With `fronts`: the list of fronts to start (default all). |

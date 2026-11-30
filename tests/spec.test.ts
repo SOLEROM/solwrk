@@ -40,13 +40,20 @@ describe('workload spec', () => {
     expect(launchArgv(base, base.roles.find((r) => r.id === 'ask')!, { SOLWRK_CLAUDE: 'claude-dev' })[0]).toBe('claude-dev');
     expect(launchArgv(base, base.roles.find((r) => r.id === 'ask')!, {})[0]).toBe('claude');
     // The yaml value wins over the env var.
-    const w = parse(TEAM.replace('root: .', 'root: .\nclaude_command: cld_kimi'));
-    expect(w.claudeCommand).toBe('cld_kimi');
-    expect(launchArgv(w, w.roles.find((r) => r.id === 'ask')!, { SOLWRK_CLAUDE: 'claude-dev' })[0]).toBe('cld_kimi');
+    const w = parse(TEAM.replace('root: .', 'root: .\nclaude_command: claude-alt'));
+    expect(w.claudeCommand).toBe('claude-alt');
+    expect(launchArgv(w, w.roles.find((r) => r.id === 'ask')!, { SOLWRK_CLAUDE: 'claude-dev' })[0]).toBe('claude-alt');
     // Shell roles are not affected.
     expect(launchArgv(w, w.roles.find((r) => r.id === 'sh')!, { SHELL: '/bin/sh' })[0]).toBe('/bin/sh');
     expect(() => parse('name: x\nclaude_command: "bad name"\nroles: [{id: a, kind: shell}]\n'))
       .toThrow(/:2: claude_command must be a command name or path/);
+    // A role may have its own command: it wins over the workload's and the env var.
+    const own = parse(TEAM.replace('root: .', 'root: .\nclaude_command: claude-alt').replace('tools: [Read, Grep]', 'tools: [Read, Grep], claude_command: bin/cld-ask'));
+    expect(own.roles.find((r) => r.id === 'ask')!.claudeCommand).toBe('bin/cld-ask');
+    expect(launchArgv(own, own.roles.find((r) => r.id === 'ask')!, { SOLWRK_CLAUDE: 'claude-dev' })[0]).toBe('bin/cld-ask');
+    expect(launchArgv(own, own.roles.find((r) => r.id === 'mgr')!, {})[0]).toBe('claude-alt');
+    expect(() => parse('name: x\nroles: [{id: a, prompt: "builtin:ask", claude_command: "bad name"}]\n')).toThrow(/claude_command must be a command name or path/);
+    expect(() => parse('name: x\nroles: [{id: a, kind: shell, claude_command: cld}]\n')).toThrow(/claude_command does not apply to a shell role/);
   });
 
   it('adds the activity hooks to a Claude role only when the workload asks for them', () => {
