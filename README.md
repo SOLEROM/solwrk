@@ -205,9 +205,10 @@ It listens on `127.0.0.1` only (port 6009, from `.port`) and prints a sign-in li
   beside it. It covers the app's logic and every setting. Pages are read from disk each
   time, so editing one needs no build and no restart (rules in `help/reference/manual.md`).
 
-The mouse wheel scrolls tmux history. Hold Shift and drag to select text; it is copied when
-you release the button. "Copy screen" in a role's menu copies without Shift. A click on an
-`http(s)` address opens it in a new tab.
+The mouse wheel scrolls tmux history. Drag to select text; it is copied to the clipboard
+when you release the button, and a click with the middle button pastes it into a terminal.
+Shift with a drag selects in the browser's terminal instead. "Copy screen" in a role's menu
+copies with no drag. A click on an `http(s)` address opens it in a new tab.
 
 Optional app settings, in two YAML files with the same keys: `config/solwrk.yaml` (general,
 in git, every host) and `~/.config/solwrk/config.yaml` (local, this host). A local number
@@ -338,7 +339,7 @@ the node build, so a cockpit served from this folder gets the new files.
 What the specs cover: sign-in and the refusals without the token; a terminal (open a
 role, type, see the output); the built-in layouts and their return after a reload; start,
 stop and restart from the menu, the exited strip; the find bar, a link click, copy on a
-Shift selection; hide and show a panel in its place; named layouts; notifications and the
+drag and paste on a middle click; hide and show a panel in its place; named layouts; notifications and the
 title count; the board's sort, filters and search; the search across the state folders;
 the output log; the team-wide actions and the fronts; the keyboard shortcuts, the
 palette, rebinding, and the keyboard drawings of the manual. The tests wait for

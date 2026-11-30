@@ -39,8 +39,9 @@
 | A prompt change has no effect | A prompt is read when the role starts. Restart the role. |
 | An agent lost its context | `restart` starts a new Claude session. Keep what must last in files. |
 | A terminal has the wrong size | Another client is attached to the same role. The size follows the client used last; click into the panel. |
-| The wheel does not scroll, or text cannot be selected | The wheel scrolls tmux history. Hold Shift and drag to select; the selection is copied when you release the button. |
-| Selected text is not on the clipboard | On a plain-HTTP address (`--public`) some browsers refuse the clipboard; a red note says so. Keep the selection, right-click it and choose Copy. **Copy screen** in the role's menu is the way without Shift. |
+| The wheel does not scroll, or text cannot be selected | The wheel scrolls tmux history. Drag to select; the selection is copied when you release the button. If the program in the terminal takes the mouse for itself, hold Shift and drag. |
+| The middle button pastes nothing, or an older text | It pastes the last text selected by a plain drag (or a double or triple click) in a terminal of the cockpit, not the clipboard and not a Shift selection. For anything else use Ctrl+Shift+V. |
+| Selected text is not on the clipboard | On a plain-HTTP address (`--public`) some browsers refuse the clipboard; a red note says so. Select again with Shift held, right-click the selection and choose Copy. **Copy screen** in the role's menu is another way. |
 | After a search, typing in the terminal does nothing | The find bar is still open, so the terminal is in the copy mode of tmux and shows `[n/m]` at the top right. Press Esc in the find bar, or `q` in the terminal. |
 | Find says `not found` in red at once, for every text | The backend is older than the page: restart the cockpit service. |
 | A click on a web address opens nothing | Only `http://` and `https://` addresses open, with a plain left click (no Shift, no drag). The browser may block the new tab as a pop-up: allow pop-ups for the cockpit's address. |

@@ -657,10 +657,19 @@ never to several at once.
 ## Keys in a terminal
 
 - The mouse wheel scrolls the tmux history (50 000 lines per role).
-- Hold **Shift** and drag to select text. The selection is copied to the clipboard when you
-  release the mouse button, and a short note confirms it. Shift with a double click selects
-  a word, with a triple click a line. To copy without Shift, use **Copy screen** in the
-  role's menu.
+- Drag to select text. The selection is copied to the clipboard when you release the mouse
+  button, and a short note confirms it. A double click selects a word, a triple click a
+  line. tmux makes this selection, so it can run past the edge of the screen: drag to the
+  top or the bottom and the history scrolls. The marking goes away at the release; the
+  text is on the clipboard.
+- A click with the **middle button** pastes the text you last selected this way, in any
+  terminal of the cockpit. tmux keeps that text, not the browser: text copied in another
+  program is pasted with **Ctrl+Shift+V**.
+- Hold **Shift** and drag for the selection of the browser's terminal instead. It stays
+  marked, takes only what the screen shows, and is copied at the release too (the middle
+  button does not paste it). Use it when the program in the terminal takes the mouse for
+  itself, which a plain drag then goes to. **Copy screen** in the role's menu copies with
+  no drag at all.
 - Click a web address (`http://…` or `https://…`) to open it in a new browser tab. It is
   underlined while the pointer is over it. No key is needed. A click with Shift held, a
   drag, and the right button do not open it. Only `http` and `https` addresses open.

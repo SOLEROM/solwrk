@@ -1,4 +1,4 @@
-// In a terminal: the find bar, a link that can be clicked, and copy on Shift-select.
+// In a terminal: the find bar, a link that can be clicked, copy on a drag (plain, or with Shift), and paste on a middle click.
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { useCockpit, type Cockpit } from '../support/cockpit.js';
 import { focusTerminal, menuItem, roleMenu, roleRow, screenOf, signIn, terminal, toast } from '../support/ui.js';
@@ -158,6 +158,61 @@ test('a Shift-drag selects in the terminal and puts the selection on the clipboa
   await page.keyboard.up('Shift');
   await expect(toast(page)).toContainText('Copied 13 characters');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('copy-me-12345');
+});
+
+test('a plain drag selects in tmux and puts the selection on the clipboard; a middle click pastes it', async ({ page }) => {
+  const c = cockpit.it;
+  await openShell(page, c);
+  await page.keyboard.type("clear; printf '%s\\n' 'take drag-me-67890 along'");
+  await page.keyboard.press('Enter');
+  const screen = screenOf(page, c, 'sh');
+  const box = await boxOfText(screen, 'drag-me-67890');
+  const y = box.y + box.height / 2;
+  // tmux counts presses inside its double-click time (300 ms) together, whatever the button. A
+  // test is that fast, a hand is not: let the click that gave the terminal the focus grow old.
+  await page.waitForTimeout(400);
+  await page.mouse.move(box.x + 1, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 1, y, { steps: 8 });
+  await page.mouse.up();
+  await expect(toast(page)).toContainText('Copied 13 characters');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('drag-me-67890');
+  // The release of the button ended the selection: the pane is on its live screen again.
+  await expect.poll(() => c.tmux(['display-message', '-p', '-t', '=e2e__sh:', '#{pane_in_mode}']).trim()).toBe('0');
+
+  await page.keyboard.type('clear; echo pasted-');
+  await page.waitForTimeout(400); // the same for the press that began the drag
+  await page.mouse.click(box.x + 1, y, { button: 'middle' });
+  // A browser on Linux may add a paste of its own to the click: it must not arrive a second time.
+  await terminal(page, c, 'sh').locator('.xterm-helper-textarea').evaluate((area) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'from-the-browser');
+    area.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await page.keyboard.type('-end');
+  await page.keyboard.press('Enter');
+  await expect(screen).toContainText('pasted-drag-me-67890-end');
+});
+
+test('a program in a terminal cannot write the clipboard, and a paste by the keyboard still arrives', async ({ page }) => {
+  const c = cockpit.it;
+  await openShell(page, c);
+  await page.evaluate(() => navigator.clipboard.writeText('mine-before'));
+  // "stolen" as base64, in a clipboard sequence the program prints itself: tmux does not pass it on.
+  await page.keyboard.type("clear; printf '\\033]52;c;c3RvbGVu\\007'; echo printed-$((4 + 4))");
+  await page.keyboard.press('Enter');
+  const screen = screenOf(page, c, 'sh');
+  await expect(screen).toContainText('printed-8');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('mine-before');
+
+  await page.keyboard.type('echo got-');
+  await terminal(page, c, 'sh').locator('.xterm-helper-textarea').evaluate((area) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'by-keyboard');
+    area.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await page.keyboard.press('Enter');
+  await expect(screen).toContainText('got-by-keyboard');
 });
 
 test('"Copy screen" and "Copy attach command" of the role menu fill the clipboard', async ({ page }) => {

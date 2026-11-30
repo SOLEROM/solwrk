@@ -5,6 +5,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Terminal } from '@xterm/xterm';
 import { findLabel, findQuery, FIND_MAX, type FindStep } from '../../shared/src/find.js';
 import { isClick, openableUrl, screenText } from '../../shared/src/links.js';
+import { isAfterMiddleClick, osc52Text } from '../../shared/src/osc52.js';
 import type { FindResult, Runtime, TermServerMsg } from '../../shared/src/protocol.js';
 import { exitedNote } from '../../shared/src/runstate.js';
 import { api, openSocket } from './api.js';
@@ -47,6 +48,8 @@ export class TermSession {
   private fitTimer = 0;
   /** Where the mouse button last went down, to tell a click on a link from a drag over it. */
   private down: { x: number; y: number } | null = null;
+  /** When the middle button was last pressed or released here; see `isAfterMiddleClick`. */
+  private middleAt: number | null = null;
   private disposed = false;
   private readonly unsubscribe: () => void;
   private readonly observer: ResizeObserver;
@@ -71,10 +74,32 @@ export class TermSession {
     // The cockpit's shortcuts (Ctrl+Shift+F opens the find bar, and the others) are taken in
     // keys.ts before a key press gets here; what arrives is the terminal's.
     // In the capture phase: xterm stops a Shift press from going further up.
-    this.host.addEventListener('mousedown', (e) => { this.down = { x: e.clientX, y: e.clientY }; }, true);
-    // tmux has the mouse, so xterm selects only while Shift is held. The event comes when the
-    // button is released, with the finished selection: put it on the clipboard right away.
-    this.term.onSelectionChange(() => this.copySelection());
+    this.host.addEventListener('mousedown', (e) => {
+      this.down = { x: e.clientX, y: e.clientY };
+      if (e.button === 1) this.middleAt = performance.now();
+    }, true);
+    this.host.addEventListener('mouseup', (e) => { if (e.button === 1) this.middleAt = performance.now(); }, true);
+    // tmux has the mouse. A plain drag (or a double or triple click) selects in tmux, which
+    // sends the text in a clipboard sequence (OSC 52) when the button is released. Only tmux
+    // can send one (`set-clipboard external`), not the program in the pane.
+    this.term.parser.registerOscHandler(52, (data) => {
+      const text = osc52Text(data);
+      if (text !== null) this.copy(text);
+      return true; // handled, also when refused: nothing else may act on it
+    });
+    // With Shift held xterm selects by itself. The event comes when the button is released,
+    // with the finished selection: put it on the clipboard right away.
+    this.term.onSelectionChange(() => {
+      const text = this.term.getSelection();
+      if (text) this.copy(text); // empty: the selection was cleared
+    });
+    // A middle click pastes in tmux (its last selection). On Linux the browser may paste the X
+    // selection at the same click: that second paste is dropped here, before xterm sees it.
+    this.host.addEventListener('paste', (e) => {
+      if (!isAfterMiddleClick(this.middleAt, performance.now())) return;
+      e.preventDefault();
+      e.stopPropagation();
+    }, true);
     this.term.onData((d) => this.send({ t: 'i', d }));
     this.term.onResize(({ cols, rows }) => this.send({ t: 'r', c: cols, r: rows }));
     this.observer = new ResizeObserver(() => {
@@ -201,12 +226,10 @@ export class TermSession {
     if (url) window.open(url, '_blank', 'noopener,noreferrer');
   }
 
-  private copySelection(): void {
-    const text = this.term.getSelection();
-    if (!text) return; // the selection was cleared
+  private copy(text: string): void {
     void copyText(text).then((copied) => toast(copied
       ? `Copied ${text.length} character${text.length === 1 ? '' : 's'}`
-      : 'The browser did not allow the copy. Right-click the selection and choose Copy.', !copied));
+      : 'The browser did not allow the copy. Select with Shift held, right-click the selection and choose Copy.', !copied));
   }
 
   private runtime(): Runtime {
