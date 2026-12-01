@@ -29,8 +29,8 @@ export interface RoleView {
   attention: string | null;
   /**
    * Set from the turn an API error ended until the role's next turn starts: the error in
-   * words. The manager decides what to do then; when no manager could be told, `attention`
-   * is set too.
+   * words, with whether the manager was told. It is not a question to the user: `attention`
+   * stays as the screen and the hooks give it.
    */
   failure: string | null;
   /** True while everything the role prints is also written to its output log (tmux pipes the pane). */

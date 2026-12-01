@@ -129,7 +129,7 @@ const ACTIVITY_HINT: Record<RoleView['activity'], string> = {
 };
 
 /** Under the error of a role that an API error stopped, when the manager has it in hand. */
-const FAILED_HINT = 'Nothing waits for your answer: the manager was told and decides. The mark goes when the role starts its next turn (a new prompt or message) or is restarted.';
+const FAILED_HINT = 'Nothing waits for your answer. The mark goes when the role starts its next turn (a new prompt or message) or is restarted.';
 
 const LOGGED_HINT = 'Logged: everything this role prints is also written to its output log in the state folder (output_log in the workload file). Open or delete the log from the role\'s menu.';
 

@@ -3,7 +3,7 @@
 import { EventEmitter } from 'node:events';
 import { statSync } from 'node:fs';
 import { activityFile, FAILURE_TIMEOUT_S, readActivity } from '../../shared/src/activity.js';
-import { failureReason, NOBODY_TOLD } from '../../shared/src/failure.js';
+import { failureReason, MANAGER_TOLD, NOBODY_TOLD } from '../../shared/src/failure.js';
 import { terminalIdForOther, terminalIdForRole } from '../../shared/src/ids.js';
 import { attentionOf } from '../../shared/src/attention.js';
 import { hiddenWorkloadFiles, knownWorkloadFiles } from '../../shared/src/known.js';
@@ -153,9 +153,8 @@ export class Registry extends EventEmitter {
         if (!hook) return;
         view.activity = hook.activity;
         if (hook.asking) view.attention ??= ASKING;
-        view.failure = hook.failed?.reason ?? null;
-        // The manager decides about a failed role. Only a failure nobody was told about waits for you.
-        if (hook.failed?.told === false) view.attention ??= `${hook.failed.reason}. ${NOBODY_TOLD}`;
+        // A failed role shows no dialog, so it never "needs you": it is marked, with who was told.
+        view.failure = hook.failed ? [hook.failed.reason, hook.failed.told === undefined ? null : hook.failed.told ? MANAGER_TOLD : NOBODY_TOLD].filter(Boolean).join('. ') : null;
       }));
       views.push({
         id: workload.name, base: workload.base, siblings: [], file, root: workload.root, error: null, roles,

@@ -157,27 +157,27 @@ describe('wrk role-failed, on a real tmux server', () => {
 
   it('marks the failed role in the cockpit until its next turn starts, without asking for you: the manager was told', async () => {
     const failed = await view('wrk-alpha');
-    expect(failed.failure).toMatch(/^stopped on an API error \(invalid_request\): Fable 5\.2's safeguards flagged/);
+    expect(failed.failure).toMatch(/^stopped on an API error \(invalid_request\): Fable 5\.2's safeguards flagged.*\. The manager was told and decides\.$/);
     expect(failed.attention).toBeNull();
     expect(await view('mgr')).toMatchObject({ attention: null, failure: null });
     appendFileSync(activityFile('demo', 'wrk-alpha'), activityLine('prompt')); // the manager sent the task again
     expect(await view('wrk-alpha')).toMatchObject({ attention: null, failure: null });
   });
 
-  it('counts a failure as told to nobody when the command never said whom it told', async () => {
+  it('says that nobody was told when the command never said whom it told, and still does not ask for you', async () => {
     appendFileSync(activityFile('demo', 'wrk-alpha'), failureLine('server_error', '', Date.now() - 10_000)); // the command is still at it
     expect(await view('wrk-alpha')).toMatchObject({ attention: null, failure: 'stopped on an API error (server_error)' });
     appendFileSync(activityFile('demo', 'wrk-alpha'), failureLine('server_error', '', Date.now() - 60_000)); // it was killed
-    expect((await view('wrk-alpha')).attention).toBe('stopped on an API error (server_error). No manager was told: it is yours to decide.');
+    expect(await view('wrk-alpha')).toMatchObject({ attention: null, failure: 'stopped on an API error (server_error). No manager was told: send it a new prompt, restart it, or leave it.' });
     appendFileSync(activityFile('demo', 'wrk-alpha'), activityLine('prompt'));
     expect(await view('wrk-alpha')).toMatchObject({ attention: null, failure: null });
   });
 
-  it('tells nobody when the manager fails: that one needs you', async () => {
+  it('tells nobody when the manager fails, and only marks it', async () => {
     expect(hook('mgr', '{"error":"rate_limit","error_details":"429"}')).toBe('');
     expect(await view('mgr')).toMatchObject({
-      failure: 'stopped on an API error (rate_limit): 429',
-      attention: 'stopped on an API error (rate_limit): 429. No manager was told: it is yours to decide.',
+      failure: 'stopped on an API error (rate_limit): 429. No manager was told: send it a new prompt, restart it, or leave it.',
+      attention: null,
     });
     expect(notices('mgr')).toBe(2);
     expect(notices('wrk-alpha')).toBe(0);
@@ -215,7 +215,7 @@ describe('wrk role-failed, on a real tmux server', () => {
     expect(hook('wrk-alpha', FLAGGED)).toBe('');
     expect(foldActivity(readFileSync(activityFile('demo', 'wrk-alpha'), 'utf8'))?.failure).toMatchObject({ error: 'invalid_request', told: false });
     const alone = await view('wrk-alpha');
-    expect(alone.failure).toMatch(/^stopped on an API error \(invalid_request\)/);
-    expect(alone.attention).toMatch(/No manager was told: it is yours to decide\.$/);
+    expect(alone.failure).toMatch(/^stopped on an API error \(invalid_request\).*No manager was told: send it a new prompt, restart it, or leave it\.$/);
+    expect(alone.attention).toBeNull();
   });
 });

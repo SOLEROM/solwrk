@@ -122,8 +122,8 @@ With activity hooks, each agent reports its own state, and the tree shows a badg
 |-------|---------|
 | `working` | The agent is in a turn: it got a prompt from you or a message from a peer, and has not finished. |
 | `idle` | The agent finished its turn and waits for a prompt or a message. |
-| `needs you` (red, blinking) | The agent waits for your answer: a permission, a plan approval or a question. Also shown when an API error stopped the agent and no manager could be told (see `API error`). |
-| `API error` (amber, not blinking) | An API error stopped the agent: its turn ended and it will not reply. Nothing waits for your answer: the manager was told and decides. Hold the pointer over the role to read the error. The badge goes when the agent starts its next turn or is restarted. It is not counted in "waiting for you" and sends no notification. If no manager could be told (it is not running, the workload has none, or the manager itself failed), the role shows `needs you` instead: the decision is yours. See [When an agent stops on an API error](../reference/workload-file.md#when-an-agent-stops-on-an-api-error). |
+| `needs you` (red, blinking) | The agent waits for your answer: a permission, a plan approval or a question. An agent that an API error stopped is not shown this way (see `API error`). |
+| `API error` (amber, not blinking) | An API error stopped the agent: its turn ended and it will not reply. Nothing waits for your answer. Hold the pointer over the role to read the error and whether the manager was told (it then decides). The badge goes when the agent starts its next turn or is restarted. It is not counted in "waiting for you" and sends no notification. If no manager could be told (it is not running, the workload has none, or the manager itself failed), the tooltip says so: send the agent a new prompt, restart it, or leave it. See [When an agent stops on an API error](../reference/workload-file.md#when-an-agent-stops-on-an-api-error). |
 
 Without activity hooks, and for shell roles, the tree shows a plain word taken from
 terminal output: `active` means the terminal printed something in the last few seconds,

@@ -153,7 +153,7 @@ one line to `~/.local/state/solwrk/activity/<workload>/<role>.jsonl`:
 | `stop` | the turn ends (`Stop`, `StopFailure`) | `idle` |
 | `idle` | Claude has waited for input for a while (`Notification`, kind `idle_prompt`) | `idle` |
 | `end` | the session ends (`SessionEnd`) | the output-based word |
-| `fail` | an API error ended the turn or paused the session (see "When an agent stops on an API error") | `API error`, with the error; `needs you` when no manager could be told |
+| `fail` | an API error ended the turn or paused the session (see "When an agent stops on an API error") | `API error`, with the error and whether the manager was told |
 
 The hooks cannot change what an agent does. The script does not read the prompt or the
 tool call, prints nothing, and always succeeds, so it cannot block a tool or add text to
@@ -189,9 +189,10 @@ Both run `wrk role-failed`, which does two things:
 
 Then it appends the `fail` line once more, with `told`: whether the line reached the
 manager. When it did not (the manager is not running, the workload has no `mgr`, or the
-manager itself failed), nobody but you can decide, and the cockpit marks the role
-`needs you` (red, blinking) with the error. The same holds when that second line never
-comes (the command was killed): after its time limit the failure counts as told to nobody.
+manager itself failed), the role's tooltip says that no manager was told. The badge stays
+`API error`: the role shows no dialog, so there is nothing to answer. The same holds when
+that second line never comes (the command was killed): after its time limit the failure
+counts as told to nobody.
 
 What you can do with such a role: type it a new or changed prompt (its next turn takes
 the mark off), `wrk restart <role>`, or leave it; a failed role blocks nothing by itself.
