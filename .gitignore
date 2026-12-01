@@ -54,3 +54,7 @@ __pycache__/
 # --- Claude Code local settings ---
 .claude/settings.local.json
 .gstack/
+
+# --- private planning docs (kept locally, not published) ---
+plan*.md
+ref0Gpt.md

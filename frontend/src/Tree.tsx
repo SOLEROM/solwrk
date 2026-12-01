@@ -128,6 +128,9 @@ const ACTIVITY_HINT: Record<RoleView['activity'], string> = {
   unknown: '',
 };
 
+/** Under the error of a role that an API error stopped, when the manager has it in hand. */
+const FAILED_HINT = 'Nothing waits for your answer: the manager was told and decides. The mark goes when the role starts its next turn (a new prompt or message) or is restarted.';
+
 const LOGGED_HINT = 'Logged: everything this role prints is also written to its output log in the state folder (output_log in the workload file). Open or delete the log from the role\'s menu.';
 
 function RoleRow({ workload, role }: { workload: WorkloadView; role: RoleView }): React.ReactElement {
@@ -137,12 +140,13 @@ function RoleRow({ workload, role }: { workload: WorkloadView; role: RoleView })
   // The tooltip tells how long the role has been up. Entering the row draws it again, so the time is the one of now.
   const [, redraw] = useState(0);
   const since = uptimeNote(role, Date.now());
-  const what = role.attention ? `Waiting for you: ${role.attention}` : role.kind === 'claude' ? `claude --name ${role.name}${ACTIVITY_HINT[role.runtime === 'up' ? role.activity : 'unknown']}` : 'shell';
+  const failed = role.attention ? null : role.failure;
+  const what = role.attention ? `Waiting for you: ${role.attention}` : failed ? `API error: ${failed}\n${FAILED_HINT}` : role.kind === 'claude' ? `claude --name ${role.name}${ACTIVITY_HINT[role.runtime === 'up' ? role.activity : 'unknown']}` : 'shell';
   const activity = role.runtime === 'exited' ? `exited${role.exitStatus === null ? '' : ` ${role.exitStatus}`}`
     : role.runtime === 'missing' ? 'not running' : role.activity === 'unknown' ? '' : role.activity;
   return (
     <div
-      className={`row role ${focused ? 'focused' : ''} ${isHidden ? 'hidden-panel' : ''} ${role.runtime} ${role.attention ? 'attention' : ''}`}
+      className={`row role ${focused ? 'focused' : ''} ${isHidden ? 'hidden-panel' : ''} ${role.runtime} ${role.attention ? 'attention' : failed ? 'failed' : ''}`}
       data-testid={`role-${role.id}`} data-runtime={role.runtime}
       onClick={() => void switchWorkload(workload.id).then(() => { openTerminal(role.terminalId, role.id); focusPanel(role.terminalId); })}
       onContextMenu={(e) => showMenu(e, roleMenu(workload, role, isOpen, isHidden))}
@@ -157,6 +161,7 @@ function RoleRow({ workload, role }: { workload: WorkloadView; role: RoleView })
       {isHidden && <span className="kind hid" title="The panel is hidden. Click the role to show it where it was.">hidden</span>}
       {role.attention
         ? <span className="act needs" role="status">needs you</span>
+        : failed ? <span className="act failed" role="status">API error</span>
         : <span className={`act ${role.runtime === 'up' ? role.activity : role.runtime}`}>{activity}</span>}
       <span className={`open-mark ${isOpen ? 'on' : isHidden ? 'hid' : ''}`} title={isOpen ? 'panel open' : isHidden ? 'panel hidden' : 'no panel'} />
     </div>

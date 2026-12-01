@@ -187,7 +187,7 @@ function roleItems(): PaletteItem[] {
   const { snapshot, activeWorkload } = store.getState();
   const workloads = (snapshot?.workloads ?? []).filter((w) => !w.error);
   const ordered = [...workloads.filter((w) => w.id === activeWorkload), ...workloads.filter((w) => w.id !== activeWorkload)];
-  const state = (r: WorkloadView['roles'][number]): string => (r.attention ? 'needs you' : r.runtime === 'missing' ? 'not running' : r.runtime === 'exited' ? 'exited' : r.activity === 'unknown' ? 'up' : r.activity);
+  const state = (r: WorkloadView['roles'][number]): string => (r.attention ? 'needs you' : r.failure ? 'API error' : r.runtime === 'missing' ? 'not running' : r.runtime === 'exited' ? 'exited' : r.activity === 'unknown' ? 'up' : r.activity);
   return [
     ...ordered.flatMap((w) => w.roles.map((r): PaletteItem => ({
       key: `role:${r.terminalId}`, title: r.id, keywords: `role ${w.id} ${r.kind} ${r.name}`,

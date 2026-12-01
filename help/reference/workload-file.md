@@ -153,7 +153,7 @@ one line to `~/.local/state/solwrk/activity/<workload>/<role>.jsonl`:
 | `stop` | the turn ends (`Stop`, `StopFailure`) | `idle` |
 | `idle` | Claude has waited for input for a while (`Notification`, kind `idle_prompt`) | `idle` |
 | `end` | the session ends (`SessionEnd`) | the output-based word |
-| `fail` | an API error ended the turn or paused the session (see "When an agent stops on an API error") | `needs you`, with the error |
+| `fail` | an API error ended the turn or paused the session (see "When an agent stops on an API error") | `API error`, with the error; `needs you` when no manager could be told |
 
 The hooks cannot change what an agent does. The script does not read the prompt or the
 tool call, prints nothing, and always succeeds, so it cannot block a tool or add text to
@@ -179,13 +179,22 @@ Two signals are caught:
 Both run `wrk role-failed`, which does two things:
 
 1. It appends a `fail` line with the error to the role's activity file. The cockpit marks
-   the role `needs you` with the error until the role's next turn starts.
+   the role `API error` (amber, not blinking) until the role's next turn starts.
 2. It types one line into the terminal of the role `mgr` and presses Enter, which wakes
    the manager like any prompt:
 
    ```
    [wrk failure] agent demo-worker (role worker) stopped on an API error: session_paused — "Fable 5.2's safeguards flagged this message. …". Its session is paused at a dialog and it will not reply. Decide: `wrk restart worker` and send it a task (a changed one, if the task was the cause), or skip the task and record why.
    ```
+
+Then it appends the `fail` line once more, with `told`: whether the line reached the
+manager. When it did not (the manager is not running, the workload has no `mgr`, or the
+manager itself failed), nobody but you can decide, and the cockpit marks the role
+`needs you` (red, blinking) with the error. The same holds when that second line never
+comes (the command was killed): after its time limit the failure counts as told to nobody.
+
+What you can do with such a role: type it a new or changed prompt (its next turn takes
+the mark off), `wrk restart <role>`, or leave it; a failed role blocks nothing by itself.
 
 The manager decides. The built-in manager prompt (`builtin:mgr`) and the demo's tell it
 how: send the task again after a passing error, `wrk restart <role>` for a session that

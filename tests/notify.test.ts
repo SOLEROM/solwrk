@@ -5,7 +5,7 @@ import type { RoleView, Runtime, Snapshot } from '../shared/src/protocol.js';
 function role(id: string, runtime: Runtime, attention: string | null = null, exitStatus: number | null = null): RoleView {
   return {
     id, name: `demo-${id}`, kind: 'claude', front: null, pin: false, defaultUp: true, runtime, exitStatus,
-    startedAt: null, exitedAt: null, clients: 0, activity: 'unknown', attention, terminalId: `solwrk/demo-${id}`,
+    startedAt: null, exitedAt: null, clients: 0, activity: 'unknown', attention, failure: null, terminalId: `solwrk/demo-${id}`,
   };
 }
 function snap(roles: RoleView[], workload = 'demo'): Snapshot {

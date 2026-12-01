@@ -103,6 +103,15 @@ describe('a failure in the activity file', () => {
     expect(foldActivity('{"ts":9,"e":"fail"}\n')?.failure).toEqual({ error: 'unknown', detail: '', ts: 9 });
   });
 
+  it('says whether the manager was told, once that is known', () => {
+    expect(foldActivity(fail)?.failure?.told).toBeUndefined();
+    expect(foldActivity(fail + failureLine('invalid_request', 'x', 6000, true))?.failure).toEqual({ error: 'invalid_request', detail: 'x', ts: 6, told: true });
+    expect(foldActivity(fail + failureLine('invalid_request', 'x', 6000, false))?.failure?.told).toBe(false);
+    expect(foldActivity('{"ts":9,"e":"fail","told":"yes"}\n')?.failure).toEqual({ error: 'unknown', detail: '', ts: 9 });
+    // the manager sent the task again before the second line was written: the failure is over
+    expect(foldActivity(fail + activityLine('prompt', 6000) + failureLine('invalid_request', 'x', 7000, true))).toEqual({ state: 'working', ts: 6 });
+  });
+
   it('is written by a second command of the StopFailure hook only', () => {
     const { hooks } = hookSettings('/opt/hook.sh', "/opt/it's/wrk") as { hooks: Record<string, { hooks: { command: string; timeout: number }[] }[]> };
     expect(hooks.StopFailure[0].hooks.map((h) => h.command)).toEqual(["'/opt/hook.sh' stop", "'/opt/it'\\''s/wrk' role-failed"]);
@@ -124,7 +133,7 @@ describe('wrk role-failed, on a real tmux server', () => {
       env: { ...process.env, WRK_FILE: file, WRK_WORKLOAD: 'demo', WRK_ROLE: role, SOLWRK_ACTIVITY_FILE: activityFile('demo', role), ...env },
     });
   const registry = new Registry([file], [], 2000);
-  const view = async (role: string): Promise<{ activity: string; attention: string | null }> =>
+  const view = async (role: string): Promise<{ activity: string; attention: string | null; failure: string | null }> =>
     (await registry.refreshNow()).workloads.find((w) => w.id === 'demo')!.roles.find((r) => r.id === role)!;
 
   it('records the failure of a worker and types the notice into the manager\'s terminal', async () => {
@@ -135,7 +144,7 @@ describe('wrk role-failed, on a real tmux server', () => {
 
     const fold = foldActivity(readFileSync(activityFile('demo', 'wrk-alpha'), 'utf8'));
     expect(fold?.state).toBe('idle');
-    expect(fold?.failure).toMatchObject({ error: 'invalid_request' });
+    expect(fold?.failure).toMatchObject({ error: 'invalid_request', told: true });
     expect(fold?.failure?.detail).toContain('safeguards flagged');
 
     // The fake Claude prints each line it is given: once as typed, once more after Enter.
@@ -146,16 +155,30 @@ describe('wrk role-failed, on a real tmux server', () => {
     expect(notices('sh')).toBe(0);
   });
 
-  it('marks the failed role in the cockpit until its next turn starts', async () => {
-    expect((await view('wrk-alpha')).attention).toMatch(/^stopped on an API error \(invalid_request\): Fable 5\.2's safeguards flagged/);
-    expect((await view('mgr')).attention).toBeNull();
+  it('marks the failed role in the cockpit until its next turn starts, without asking for you: the manager was told', async () => {
+    const failed = await view('wrk-alpha');
+    expect(failed.failure).toMatch(/^stopped on an API error \(invalid_request\): Fable 5\.2's safeguards flagged/);
+    expect(failed.attention).toBeNull();
+    expect(await view('mgr')).toMatchObject({ attention: null, failure: null });
     appendFileSync(activityFile('demo', 'wrk-alpha'), activityLine('prompt')); // the manager sent the task again
-    expect((await view('wrk-alpha')).attention).toBeNull();
+    expect(await view('wrk-alpha')).toMatchObject({ attention: null, failure: null });
   });
 
-  it('tells nobody when the manager fails, and only marks it', async () => {
+  it('counts a failure as told to nobody when the command never said whom it told', async () => {
+    appendFileSync(activityFile('demo', 'wrk-alpha'), failureLine('server_error', '', Date.now() - 10_000)); // the command is still at it
+    expect(await view('wrk-alpha')).toMatchObject({ attention: null, failure: 'stopped on an API error (server_error)' });
+    appendFileSync(activityFile('demo', 'wrk-alpha'), failureLine('server_error', '', Date.now() - 60_000)); // it was killed
+    expect((await view('wrk-alpha')).attention).toBe('stopped on an API error (server_error). No manager was told: it is yours to decide.');
+    appendFileSync(activityFile('demo', 'wrk-alpha'), activityLine('prompt'));
+    expect(await view('wrk-alpha')).toMatchObject({ attention: null, failure: null });
+  });
+
+  it('tells nobody when the manager fails: that one needs you', async () => {
     expect(hook('mgr', '{"error":"rate_limit","error_details":"429"}')).toBe('');
-    expect((await view('mgr')).attention).toBe('stopped on an API error (rate_limit): 429');
+    expect(await view('mgr')).toMatchObject({
+      failure: 'stopped on an API error (rate_limit): 429',
+      attention: 'stopped on an API error (rate_limit): 429. No manager was told: it is yours to decide.',
+    });
     expect(notices('mgr')).toBe(2);
     expect(notices('wrk-alpha')).toBe(0);
   });
@@ -190,6 +213,9 @@ describe('wrk role-failed, on a real tmux server', () => {
   it('skips a manager that is not running', async () => {
     expect(wrk(['down', file, 'mgr']).code).toBe(0);
     expect(hook('wrk-alpha', FLAGGED)).toBe('');
-    expect(foldActivity(readFileSync(activityFile('demo', 'wrk-alpha'), 'utf8'))?.failure?.error).toBe('invalid_request');
+    expect(foldActivity(readFileSync(activityFile('demo', 'wrk-alpha'), 'utf8'))?.failure).toMatchObject({ error: 'invalid_request', told: false });
+    const alone = await view('wrk-alpha');
+    expect(alone.failure).toMatch(/^stopped on an API error \(invalid_request\)/);
+    expect(alone.attention).toMatch(/No manager was told: it is yours to decide\.$/);
   });
 });

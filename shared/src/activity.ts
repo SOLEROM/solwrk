@@ -20,7 +20,14 @@ import { binDir, repoRoot, stateDir } from './paths.js';
 export type HookEvent = 'start' | 'prompt' | 'tool' | 'ask' | 'stop' | 'idle' | 'end' | 'fail';
 export type HookState = 'working' | 'idle' | 'attention' | 'ended';
 /** A turn that an API error ended: Claude's error type, and the first words of the error text. */
-export interface HookFailure { error: string; detail: string; /** Seconds since the epoch. */ ts: number }
+export interface HookFailure {
+  error: string;
+  detail: string;
+  /** Seconds since the epoch. */
+  ts: number;
+  /** Whether the manager was told: true, false (nobody could be told), or absent while `wrk role-failed` is still at it. */
+  told?: boolean;
+}
 export interface HookActivity {
   state: HookState;
   /** Seconds since the epoch of the last event. */
@@ -63,7 +70,7 @@ export const FAILURE_COMMAND = 'role-failed';
  */
 const PAUSE_NOTIFICATION = 'permission_prompt';
 export const PAUSED_ARG = 'paused';
-const FAILURE_TIMEOUT_S = 30; // a Node start, and one line typed into the manager's pane
+export const FAILURE_TIMEOUT_S = 30; // a Node start, and one line typed into the manager's pane
 const TAIL_BYTES = 4096;
 
 export const activityDir = (): string => join(stateDir(), 'activity');
@@ -90,9 +97,13 @@ export function hookSettings(script = hookScript(), wrk = join(binDir(), 'wrk'))
 /** The line the launcher writes first, so that a fresh file means "hooks are on, nothing happened yet". */
 export const activityLine = (word: HookEvent, now = Date.now()): string => `${JSON.stringify({ ts: Math.floor(now / 1000), e: word })}\n`;
 
-/** The line `wrk role-failed` writes: the `fail` word with the error type and the error text. */
-export const failureLine = (error: string, detail: string, now = Date.now()): string =>
-  `${JSON.stringify({ ts: Math.floor(now / 1000), e: 'fail', error, detail })}\n`;
+/**
+ * The line `wrk role-failed` writes: the `fail` word with the error type and the error text.
+ * It writes the line twice: at once, without `told`, and again when it knows whether the
+ * manager was told. The later line takes the place of the earlier one.
+ */
+export const failureLine = (error: string, detail: string, now = Date.now(), told?: boolean): string =>
+  `${JSON.stringify({ ts: Math.floor(now / 1000), e: 'fail', error, detail, ...(told === undefined ? {} : { told }) })}\n`;
 
 /**
  * Fold event lines into the state they leave. Lines that are not events are skipped.
@@ -103,18 +114,21 @@ export function foldActivity(text: string): HookActivity | null {
   let ts = 0;
   let failure: HookFailure | undefined;
   for (const line of text.split('\n')) {
-    let row: { ts?: unknown; e?: unknown; error?: unknown; detail?: unknown };
+    let row: { ts?: unknown; e?: unknown; error?: unknown; detail?: unknown; told?: unknown };
     try {
       row = JSON.parse(line) as typeof row;
     } catch {
       continue; // an empty line, or the first line of a tail that starts mid-line
     }
     if (row === null || typeof row !== 'object' || typeof row.e !== 'string' || !WORDS.includes(row.e)) continue;
+    // The second line of `wrk role-failed` only says whether the manager was told. When the
+    // role's next turn has started meanwhile (the manager was quick), it says nothing any more.
+    if (row.e === 'fail' && typeof row.told === 'boolean' && !failure) continue;
     if (typeof row.ts === 'number' && Number.isFinite(row.ts)) ts = row.ts;
     state = next(state, row.e as HookEvent);
     // The failure stays through the `stop` of the same turn (the two hooks of the event run
     // side by side, in no order) and ends when the role is started or starts its next turn.
-    if (row.e === 'fail') failure = { error: typeof row.error === 'string' ? row.error : 'unknown', detail: typeof row.detail === 'string' ? row.detail : '', ts };
+    if (row.e === 'fail') failure = { error: typeof row.error === 'string' ? row.error : 'unknown', detail: typeof row.detail === 'string' ? row.detail : '', ts, ...(typeof row.told === 'boolean' ? { told: row.told } : {}) };
     else if (row.e === 'prompt' || row.e === 'start') failure = undefined;
   }
   return state === null ? null : { state, ts, ...(failure ? { failure } : {}) };

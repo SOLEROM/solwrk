@@ -1,5 +1,13 @@
 # solWrk
 
+> [!WARNING]
+> **🚧 ALPHA — WORK IN PROGRESS 🚧**
+>
+> solWrk is an **alpha version, still in active development**. Features, configuration
+> keys, the workload file format and the HTTP API may change or break between commits
+> without notice. Expect rough edges and bugs, and do not rely on it for anything critical
+> yet.
+
 Run a standing team of terminals — Claude Code agents and plain shells — from one
 `workload.yaml`, and watch them in a dockable browser cockpit.
 

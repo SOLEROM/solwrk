@@ -27,6 +27,12 @@ export interface RoleView {
   activity: Activity;
   /** Set while a Claude role waits for you (a permission, an approval, a choice): the question on its screen. */
   attention: string | null;
+  /**
+   * Set from the turn an API error ended until the role's next turn starts: the error in
+   * words. The manager decides what to do then; when no manager could be told, `attention`
+   * is set too.
+   */
+  failure: string | null;
   /** True while everything the role prints is also written to its output log (tmux pipes the pane). */
   logging: boolean;
   /** True when the role has an output log on disk, from this run or an earlier one. */

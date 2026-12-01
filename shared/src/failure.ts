@@ -84,6 +84,9 @@ export function pausedFailure(screen: string): StopFailure {
 export const failureReason = (error: string, detail: string): string =>
   `stopped on an API error (${error})${detail ? `: ${detail}` : ''}`;
 
+/** Added to the reason when no manager could be told: the failure is then the user's to decide. */
+export const NOBODY_TOLD = 'No manager was told: it is yours to decide.';
+
 /**
  * The role that is told when `roleId` fails: the manager, which hands out the work. A
  * manager that fails itself has nobody above it but you; the cockpit marks it.

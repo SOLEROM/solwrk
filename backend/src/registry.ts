@@ -2,8 +2,8 @@
 // has. It only observes. Nothing here starts, stops or changes a session.
 import { EventEmitter } from 'node:events';
 import { statSync } from 'node:fs';
-import { activityFile, readActivity } from '../../shared/src/activity.js';
-import { failureReason } from '../../shared/src/failure.js';
+import { activityFile, FAILURE_TIMEOUT_S, readActivity } from '../../shared/src/activity.js';
+import { failureReason, NOBODY_TOLD } from '../../shared/src/failure.js';
 import { terminalIdForOther, terminalIdForRole } from '../../shared/src/ids.js';
 import { attentionOf } from '../../shared/src/attention.js';
 import { hiddenWorkloadFiles, knownWorkloadFiles } from '../../shared/src/known.js';
@@ -138,7 +138,7 @@ export class Registry extends EventEmitter {
         return {
           id: role.id, name: role.name, kind: role.kind, front: role.front, pin: role.pin, defaultUp: role.defaultUp,
           runtime, exitStatus: pane?.dead ? pane.exitStatus : null, ...paneTimes(pane), clients: pane?.clients ?? 0,
-          activity: activityOf(pane, this.activeWithin), attention: null,
+          activity: activityOf(pane, this.activeWithin), attention: null, failure: null,
           logging: isLogging(pane), hasLog: outputLogSize(workload.name, role.id) !== null, terminalId,
           titleSide: role.titleSide, titleColor: role.titleColor, borderColor: role.borderColor, borderWidth: role.borderWidth, bgcolor: role.bgcolor,
         };
@@ -153,7 +153,9 @@ export class Registry extends EventEmitter {
         if (!hook) return;
         view.activity = hook.activity;
         if (hook.asking) view.attention ??= ASKING;
-        if (hook.failed) view.attention ??= hook.failed;
+        view.failure = hook.failed?.reason ?? null;
+        // The manager decides about a failed role. Only a failure nobody was told about waits for you.
+        if (hook.failed?.told === false) view.attention ??= `${hook.failed.reason}. ${NOBODY_TOLD}`;
       }));
       views.push({
         id: workload.name, base: workload.base, siblings: [], file, root: workload.root, error: null, roles,
@@ -207,13 +209,16 @@ const ASKING = 'is waiting for your answer';
 const WORKING_STALE_S = 15;
 
 /** What the role's hooks last said, or null to fall back on terminal output. */
-function hookActivityOf(workload: string, role: string, pane: PaneInfo): { activity: Activity; asking: boolean; failed: string | null } | null {
+function hookActivityOf(workload: string, role: string, pane: PaneInfo): { activity: Activity; asking: boolean; failed: { reason: string; told: boolean | undefined } | null } | null {
   const hook = readActivity(activityFile(workload, role));
   if (!hook || hook.state === 'ended') return null;
   if (hook.state === 'attention') return { activity: 'idle', asking: true, failed: null };
   const silent = pane.quietFor !== null && pane.quietFor > WORKING_STALE_S;
   // An API error ended the role's last turn and it has not started another: it waits for a decision.
-  const failed = hook.failure ? failureReason(hook.failure.error, hook.failure.detail) : null;
+  // `wrk role-failed` says whether the manager was told within its hook timeout. A failure
+  // that stays without the answer longer (the command was killed) counts as told to nobody.
+  const overdue = hook.failure !== undefined && Date.now() / 1000 - hook.failure.ts > FAILURE_TIMEOUT_S + 5;
+  const failed = hook.failure ? { reason: failureReason(hook.failure.error, hook.failure.detail), told: hook.failure.told ?? (overdue ? false : undefined) } : null;
   return { activity: hook.state === 'working' && !silent ? 'working' : 'idle', asking: false, failed };
 }
 

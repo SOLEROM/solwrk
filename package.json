@@ -1,6 +1,7 @@
 {
   "name": "solwrk",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "description": "solWrk: a runner (wrk) for standing teams of agents and shells in tmux, and a dockable cockpit to watch them",

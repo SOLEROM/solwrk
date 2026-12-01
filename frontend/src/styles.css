@@ -86,7 +86,7 @@ footer .hint { margin-left: 8px; font-size: 12px; color: var(--dim); white-space
 .tree .act { margin-left: auto; font-size: 11px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
 .tree .act.unfiled { color: var(--warn); } .tree .act.active { color: var(--accent); } .tree .act.exited { color: var(--warn); }
 /* states told by Claude's hooks are badges; the output-based words above stay plain text */
-.tree .act.working, .tree .act.idle, .tree .act.needs { flex: none; font-size: 10.5px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; }
+.tree .act.working, .tree .act.idle, .tree .act.needs, .tree .act.failed { flex: none; font-size: 10.5px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; }
 .tree .act.working { color: var(--warn); border-color: #5b4a22; }
 /* a workload with no role running: the same badge instead of the count */
 .tree .count.stopped { flex: none; font-size: 10.5px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; }
@@ -434,6 +434,11 @@ pre.plain { margin: 12px; white-space: pre-wrap; word-break: break-word; }
 .flow-node.needs rect { stroke-width: 2.4; animation: needs-box 1s steps(1) infinite; }
 .flow-node.needs .fdot { fill: var(--bad); stroke: var(--bad); } .flow-node .fs-needs { fill: #ff7b72; font-weight: 600; }
 .flow-edge.needs { stroke: var(--bad); stroke-width: 2.2; }
+/* A role that an API error stopped, with the manager told: marked, not blinking. Nothing waits for the human. */
+.tree .row.role.failed { box-shadow: inset 3px 0 0 var(--warn); }
+.tree .row.role.failed .dot { background: var(--warn); border-color: var(--warn); }
+.tree .act.failed { color: var(--warn); border-color: var(--warn); font-weight: 600; }
+.flow-node .fs-failed { fill: var(--warn); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) {
   .tree .row.role.attention, .needs-badge, .flow-node.needs rect { animation: none; }
   .tree .row.role.attention { background: rgba(248, 81, 73, 0.22); } .flow-node.needs rect { stroke: var(--bad); }

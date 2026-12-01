@@ -171,6 +171,7 @@ export function FlowPanel({ workload }: { workload: string }): React.ReactElemen
     }
     if (n.kind === 'folder') return <tspan className="dim">{n.files} file{n.files === 1 ? '' : 's'} · {ago(n.changed, now)}</tspan>;
     if (role?.attention) return <tspan className="fs-needs">needs you: {clip(role.attention, 24)}</tspan>;
+    if (role?.failure) return <tspan className="fs-failed">API error: {clip(role.failure.replace(/^stopped on an API error \(([^)]*)\).*$/, '$1'), 24)}</tspan>;
     const state = !role ? 'not in the file' : role.runtime === 'up' ? (role.activity === 'unknown' ? 'up' : role.activity) : role.runtime === 'exited' ? 'exited' : 'not started';
     return (
       <>
@@ -221,7 +222,7 @@ export function FlowPanel({ workload }: { workload: string }): React.ReactElemen
               onMouseEnter={() => setHover(n.id)} onMouseLeave={() => setHover(null)} onClick={() => open(n)}
               tabIndex={can ? 0 : undefined} role={can ? 'button' : undefined}
               onKeyDown={(e) => { if (can && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(n); } }}>
-              <title>{n.kind === 'human' ? 'You: you type in the terminal panels' : role?.attention ? `${n.label} is waiting for you: ${role.attention}\nClick to open its panel` : `${n.label}: click to open its panel`}</title>
+              <title>{n.kind === 'human' ? 'You: you type in the terminal panels' : role?.attention ? `${n.label} is waiting for you: ${role.attention}\nClick to open its panel` : role?.failure ? `${n.label} ${role.failure}\nThe manager was told and decides. Click to open its panel` : `${n.label}: click to open its panel`}</title>
               <rect width={W} height={H} rx={n.kind === 'agent' || n.kind === 'shell' ? 8 : n.kind === 'human' ? 37 : 2} />
               {role && <circle cx={16} cy={21} r={4.5} className={`fdot ${role.runtime}`} />}
               <text x={role ? 28 : 14} y={25} className="t1">{clip(n.label, 22)}</text>

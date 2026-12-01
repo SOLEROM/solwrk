@@ -3,6 +3,8 @@
 // Two things happen here: the failure goes into the role's activity file (the cockpit marks
 // the role), and one line is typed into the manager's terminal, which wakes the manager like
 // any prompt. The manager then decides: send the task again, restart the role, or skip.
+// Whether the manager was told goes into the activity file too: a failure nobody was told
+// about is yours to decide, and the cockpit then says "needs you".
 //
 // A session that Claude pauses on the error (the dialog "Session paused") fires no
 // StopFailure; `wrk role-failed paused` is the command of the Notification hook that fires
@@ -59,17 +61,22 @@ export async function roleFailed(kind: string | undefined, env: NodeJS.ProcessEn
     failure = parseStopFailure(input);
   }
   const file = env[ACTIVITY_ENV];
-  if (file) {
+  const record = (told?: boolean): void => {
+    if (!file) return;
     try {
-      appendFileSync(file, failureLine(failure.error, failure.detail));
+      appendFileSync(file, failureLine(failure.error, failure.detail, Date.now(), told));
     } catch {
       /* the manager is still told */
     }
+  };
+  record(); // at once: telling the manager takes a moment
+  let told = false;
+  if (env.WRK_FILE && env.WRK_ROLE) {
+    try {
+      told = await tellManager(env.WRK_FILE, env.WRK_ROLE, failure);
+    } catch {
+      /* a workload file that no longer loads: the line in the activity file is what remains */
+    }
   }
-  if (!env.WRK_FILE || !env.WRK_ROLE) return;
-  try {
-    await tellManager(env.WRK_FILE, env.WRK_ROLE, failure);
-  } catch {
-    /* a workload file that no longer loads: the line in the activity file is what remains */
-  }
+  record(told);
 }
