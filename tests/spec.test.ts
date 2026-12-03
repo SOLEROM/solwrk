@@ -101,6 +101,11 @@ describe('workload spec', () => {
     expect(flag(open, 'mgr')).toEqual(['Agent']);
     expect(() => parse('name: x\nroles: [{id: a, kind: shell, disallowed_tools: [Agent]}]\n')).toThrow(/disallowed_tools does not apply to a shell role/);
     expect(() => parse('name: x\nroles: [{id: a, prompt: "builtin:ask", disallowed_tools: ["--settings"]}]\n')).toThrow(/must be a tool name/);
+    // Claude's own pattern for a group of tools: every MCP tool, or those of one server.
+    const noMcp = parse(TEAM.replace('tools: [Read, Grep]', 'tools: [Read, Grep], disallowed_tools: [Agent, "mcp__*", "mcp__files__*"]'));
+    const argv = launchArgv(noMcp, noMcp.roles.find((r) => r.id === 'ask')!, {});
+    expect(argv.slice(argv.indexOf('--disallowedTools'), argv.indexOf('--disallowedTools') + 4)).toEqual(['--disallowedTools', 'Agent', 'mcp__*', 'mcp__files__*']);
+    expect(() => parse('name: x\nroles: [{id: a, prompt: "builtin:ask", disallowed_tools: ["*"]}]\n')).toThrow(/must be a tool name/);
   });
 
   it('adds the activity hooks to a Claude role only when the workload asks for them', () => {

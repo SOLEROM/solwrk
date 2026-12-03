@@ -1,3 +1,4 @@
 {"id":"d001","title":"Count the lines and words of each file in sample/","status":"open","priority":1,"depends_on":[],"acceptance":"one table row per file, with the command used","ts":"2026-11-25T18:00:00.000Z"}
 {"id":"d002","title":"List every fruit named in sample/ and the file it appears in","status":"open","priority":2,"depends_on":[],"acceptance":"each fruit once, with its file","ts":"2026-11-25T18:00:01.000Z"}
 {"id":"d003","title":"Say which sample file is the odd one out, using the d001 and d002 findings","status":"open","priority":1,"depends_on":["d001","d002"],"acceptance":"one paragraph that cites both findings","ts":"2026-11-25T18:00:02.000Z"}
+{"id":"_wrk","op":"init","v":1,"ts":"2026-12-03T07:01:35.320Z","front_field":"target"}

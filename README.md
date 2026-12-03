@@ -136,6 +136,9 @@ wrk status  [workload]               the folded board, and each role: up / exite
 wrk task ID key=value …              append a row to the board ledger
 wrk next [front]                     the top open, dependency-clear task
 wrk fold                             the folded board as JSON
+wrk claim | complete | fail | release | cancel | reopen | events | reconcile
+                                     a fenced board (board.fenced: true): checked task
+                                     operations, events and recovery; see help/guide/board.md
 wrk task|next|fold --workload W …    the same on workload W (a file or a name), from any folder
 wrk logs    [workload] [roles…]      the output logs of the roles; --delete removes them
 wrk check   [workload]               validate a workload file

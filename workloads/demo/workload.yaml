@@ -9,24 +9,31 @@ activity_hooks: true # agents tell the cockpit: working / idle / needs you
 defaults:
   permission_mode: acceptEdits
   tools: [Bash, Read, Write, Edit, Grep, Glob]
+  disallowed_tools: [Agent, "mcp__*"]
+    # no subagents (the default), and none of the MCP tools your Claude account or
+    # settings bring along: an agent that reaches for one would stop and ask you
 board:
   file: board/queue.jsonl
   fields: [id, title, status, owner, priority, depends_on, acceptance, why, result, ts]
   status_enum: [open, claimed, blocked, done, dropped]
   columns: [status, priority, id, title, owner, result]
+  fenced: true # tasks change only through wrk claim / complete / fail / release / cancel / reopen
 state:
   findings: findings
   reports: reports
 roles:
   - id: mgr
     prompt: prompts/mgr.md
-    boot: "BOOT: You are the manager, `{{mgr}}`. Run `ListAgents` and `wrk status`, tell me in three lines who is up and what is on the board, then WAIT for my direction. Do not dispatch anything yet."
+    boot: "BOOT: You are the manager, `{{mgr}}`. Run `ListAgents`, `wrk events` and `wrk status`, tell me in three lines who is up, what is on the board and what waited for you, then WAIT for my direction. Do not dispatch anything yet."
     pin: true
   - id: worker
     prompt: prompts/worker.md
     boot: "BOOT: You are `{{name}}`, idle and ready. Do not start any work and do not poll. Say in one line that you are up, then wait for a dispatch from `{{mgr}}`."
   - id: sh # a plain login shell in this folder; no Claude in it
     kind: shell
+  - id: recon # the recovery pass of the fenced board, once a minute; not an agent
+    kind: shell
+    command: "exec wrk reconcile --watch"
 presets:
   - {name: "Side by side", layout: grid}
   - {name: "Manager focus", layout: mgr-wide}

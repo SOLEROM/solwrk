@@ -9,5 +9,9 @@ case "$1" in
   *) exit 0 ;;
 esac
 [ -n "$SOLWRK_ACTIVITY_FILE" ] || exit 0
-printf '{"ts":%s,"e":"%s"}\n' "$(date +%s)" "$1" >> "$SOLWRK_ACTIVITY_FILE" 2>/dev/null
+# The role instance (a UUID the runner made) says which start of the role the line is from.
+case "$WRK_INSTANCE" in
+  ''|*[!A-Za-z0-9-]*) printf '{"ts":%s,"e":"%s"}\n' "$(date +%s)" "$1" >> "$SOLWRK_ACTIVITY_FILE" 2>/dev/null ;;
+  *) printf '{"ts":%s,"e":"%s","i":"%s"}\n' "$(date +%s)" "$1" "$WRK_INSTANCE" >> "$SOLWRK_ACTIVITY_FILE" 2>/dev/null ;;
+esac
 exit 0

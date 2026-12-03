@@ -90,6 +90,16 @@ roles:
     disallowed_tools: []         # this role may start subagents
 ```
 
+A name may hold Claude's own pattern `*`. `mcp__*` takes away every MCP tool, also those
+of the connectors of your Claude account; `mcp__<server>__*` those of one server. A team
+that needs none of them is better off without: a role that reaches for a tool outside its
+`tools` list stops and asks, and no peer answers that question.
+
+```yaml
+defaults:
+  disallowed_tools: [Agent, "mcp__*"]
+```
+
 With an empty list the flag is left out. A name that the Claude build in use does not
 know is ignored by it: an older Claude Code calls the same tool `Task`, so a workload
 that runs one through `claude_command` sets `disallowed_tools: [Task]`. Skills are not
@@ -266,6 +276,7 @@ If the log file cannot be written, the role starts all the same and `wrk` says
 | `status_enum` | `open, claimed, blocked, done, dropped` | The allowed values of `status`. It must include `open` and `done`. |
 | `front_field` | `target` | The field that `wrk next <front>` compares with the front. |
 | `columns` | `status, priority, target, objective, id, title` | The columns of the board table. |
+| `fenced` | `false` | `true`: tasks change state only through checked commands (`wrk claim`, `wrk complete`, …), and a worker that goes away does not leave a task claimed. It needs `activity_hooks: true` and the five default statuses in `status_enum`. Give the workload a shell role with `command: "exec wrk reconcile --watch"`; `wrk check` says when it is missing. The library prompts `builtin:mgr` and `builtin:worker` then use the fenced commands; a prompt of your own must do so too. See [A fenced board](../guide/board.md#a-fenced-board). |
 
 See [The task board](../guide/board.md).
 

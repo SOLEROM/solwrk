@@ -3,7 +3,9 @@
 import { existsSync, promises as fs, realpathSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { watch, type FSWatcher } from 'chokidar';
-import { foldFile, sortForStatus } from '../../shared/src/board.js';
+import { sortForStatus, type Row } from '../../shared/src/board.js';
+import { readBoard } from '../../shared/src/boardops.js';
+import { readEvents, unread } from '../../shared/src/events.js';
 import { annotateFindings, FINDINGS_KEY, SCRIBE_ROLE } from '../../shared/src/findings.js';
 import { buildFlow, type FolderStat } from '../../shared/src/flow.js';
 import type { BoardView, FileContent, FileEntry, FlowView } from '../../shared/src/protocol.js';
@@ -22,12 +24,14 @@ export class FileError extends Error {
 
 export function boardView(workload: Workload, siblings: Workload[] = []): BoardView {
   if (!workload.board) throw new FileError('this workload has no board', 404);
-  let fold: ReturnType<typeof foldFile> = { rows: [], malformed: 0, lines: 0, skipped: [] };
+  let fold: Pick<ReturnType<typeof readBoard>, 'rows' | 'malformed' | 'lines' | 'skipped' | 'fenced' | 'ignored'> = { rows: [], malformed: 0, lines: 0, skipped: [], fenced: false, ignored: [] };
   let mtime: number | null = null;
+  let unreadEvents = 0;
   if (existsSync(workload.board.file)) {
     const file = confined(workload, workload.board.file, 'no board file');
     mtime = statSync(file).mtimeMs; // before the read: a row appended meanwhile shows as a newer time on the next load
-    fold = foldFile(file);
+    fold = readBoard(file); // the same fold as `wrk status`: a fenced ledger reads the same here and there
+    if (fold.fenced) unreadEvents = unread(readEvents(file)).length;
   }
   // Shared only with the siblings that really point at the same ledger file.
   const boardFile = workload.board.file;
@@ -38,17 +42,18 @@ export function boardView(workload: Workload, siblings: Workload[] = []): BoardV
     rows: sortForStatus(fold.rows), malformed: fold.malformed,
     lines: fold.lines, skipped: fold.skipped.slice(0, MAX_SKIPPED), mtime,
     group,
+    fenced: fold.fenced, ignored: fold.ignored.slice(-MAX_SKIPPED), ignoredCount: fold.ignored.length, unreadEvents,
   };
 }
 
 /** Who talks to whom in a workload, with what the board and the state folders show now. */
 export async function flowView(workload: Workload, siblings: Workload[] = []): Promise<FlowView> {
-  let rows: ReturnType<typeof foldFile>['rows'] = [];
+  let rows: Row[] = [];
   let boardChanged: number | null = null;
   if (workload.board && existsSync(workload.board.file)) {
     try { // a board that cannot be read is drawn empty; the board panel says why
       const file = confined(workload, workload.board.file, 'no board file');
-      rows = foldFile(file).rows;
+      rows = readBoard(file).rows;
       boardChanged = (await fs.stat(file)).mtimeMs;
     } catch {
       rows = [];
@@ -107,10 +112,10 @@ export async function listFiles(workload: Workload, key: string): Promise<FileEn
 export async function filesView(workload: Workload, key: string): Promise<FileEntry[]> {
   const files = await listFiles(workload, key);
   if (key !== FINDINGS_KEY) return files;
-  let rows: ReturnType<typeof foldFile>['rows'] = [];
+  let rows: Row[] = [];
   if (workload.board && existsSync(workload.board.file)) {
     try { // without a readable board the writers are unknown; the files are still listed
-      rows = foldFile(confined(workload, workload.board.file, 'no board file')).rows;
+      rows = readBoard(confined(workload, workload.board.file, 'no board file')).rows;
     } catch {
       rows = [];
     }

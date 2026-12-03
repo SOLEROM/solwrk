@@ -6,6 +6,9 @@ import type { Row } from './board.js';
 import type { FlowEdge, FlowEdgeKind, FlowNode, FlowView } from './protocol.js';
 import { renderRole, type RoleSpec, type Workload } from './spec.js';
 
+/** The `wrk` commands that append to the board: `wrk task`, and the operations of a fenced board. Read from a prompt: inferred, not observed. */
+const WRITES_BOARD = /\bwrk (task|claim|complete|fail|release|cancel|reopen)\b/;
+
 export interface FolderStat { files: number; changed: number | null }
 export interface FlowFacts {
   rows: Row[];
@@ -81,11 +84,11 @@ export function buildFlow(workload: Workload, facts: FlowFacts, siblings: Worklo
     }
   });
 
-  // The board: `wrk task` appends rows, `wrk status` and `wrk next` read them.
+  // The board: `wrk task` and the operations of a fenced board append rows, `wrk status` and `wrk next` read them.
   if (workload.board) {
     for (const a of agents) {
       const t = text.get(a.id) ?? '';
-      if (/\bwrk task\b/.test(t)) link(roleNode(a.id), BOARD, 'ledger', `${a.name} appends rows with \`wrk task\``);
+      if (WRITES_BOARD.test(t)) link(roleNode(a.id), BOARD, 'ledger', `${a.name} appends rows with \`wrk\``);
       if (/\bwrk (status|next)\b/.test(t) || usesPath(t, workload.board.rel)) link(BOARD, roleNode(a.id), 'ledger', `${a.name} reads the board`);
     }
   }
@@ -143,7 +146,7 @@ export function buildFlow(workload: Workload, facts: FlowFacts, siblings: Worklo
       nodes.push({ ...blank, id: nid, kind: 'agent', label: `${a.name}`, sub: `${sib.name}`, col: 4, ref: null, tasks: owned(a), counts: done(a) });
       if (workload.board) {
         const t = sibText.get(a.id) ?? '';
-        if (/\bwrk task\b/.test(t)) link(nid, BOARD, 'ledger', `${a.name} (${sib.name}) appends rows with \`wrk task\``);
+        if (WRITES_BOARD.test(t)) link(nid, BOARD, 'ledger', `${a.name} (${sib.name}) appends rows with \`wrk\``);
         if (/\bwrk (status|next)\b/.test(t) || usesPath(t, workload.board.rel)) link(BOARD, nid, 'ledger', `${a.name} (${sib.name}) reads the board`);
       }
       for (const [key, folder] of Object.entries(workload.state)) {

@@ -129,6 +129,13 @@ export interface BoardView {
   mtime: number | null;
   /** The workloads that use this board file: this one first, then those of its workspace group. One entry when it is not shared. */
   group: string[];
+  /** True for a fenced ledger (it has its `init` row): tasks change only through checked operations. */
+  fenced: boolean;
+  /** Rows of a fenced ledger that were not legal and changed nothing: line, task, operation, reason. At most the last 50. */
+  ignored: { line: number; id: string; op: string; reason: string }[];
+  ignoredCount: number;
+  /** Control events of this board nobody has acknowledged yet (`wrk events`). */
+  unreadEvents: number;
 }
 export interface FileEntry {
   path: string;

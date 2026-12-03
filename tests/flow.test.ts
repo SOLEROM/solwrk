@@ -15,18 +15,18 @@ describe('the flow of a workload', () => {
   it('reads the links of the demo team from its own prompts', () => {
     const flow = buildFlow(load('demo'), none);
     expect(flow.nodes.map((n) => `${n.col}:${n.id}`).sort()).toEqual(
-      ['0:role:sh', '0:you', '1:board', '1:role:mgr', '2:role:worker', '3:folder:findings', '3:folder:reports']);
+      ['0:role:recon', '0:role:sh', '0:you', '1:board', '1:role:mgr', '2:role:worker', '3:folder:findings', '3:folder:reports']);
     // the manager's prompt names the worker in plain text, the worker's names the manager: one two-way link
     expect(find(flow.edges, 'message', 'role:mgr', 'role:worker')?.both).toBe(true);
     expect(flow.edges.filter((e) => e.kind === 'message')).toHaveLength(1);
-    // only the manager keeps the board
+    // the manager keeps the board; on a fenced board the worker records its own result (`wrk complete`)
     expect(find(flow.edges, 'ledger', 'role:mgr', 'board')?.both).toBe(true);
-    expect(find(flow.edges, 'ledger', 'role:worker', 'board')).toBeUndefined();
+    expect(find(flow.edges, 'ledger', 'role:worker', 'board')?.both).toBe(false);
     expect(find(flow.edges, 'files', 'role:worker', 'folder:findings')).toBeDefined();
     expect(find(flow.edges, 'files', 'role:mgr', 'folder:reports')).toBeDefined();
     expect(find(flow.edges, 'files', 'role:worker', 'folder:reports')).toBeUndefined();
     // you type to the manager and in the shell, not to the worker
-    expect(flow.edges.filter((e) => e.kind === 'types').map((e) => e.to).sort()).toEqual(['role:mgr', 'role:sh']);
+    expect(flow.edges.filter((e) => e.kind === 'types').map((e) => e.to).sort()).toEqual(['role:mgr', 'role:recon', 'role:sh']);
   });
 
   it('does not mistake a name inside another name, or a plain word, for a link', () => {

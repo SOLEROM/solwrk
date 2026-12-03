@@ -19,6 +19,8 @@ export interface PaneInfo {
   name: string;
   /** When the pane's current process was started, in ms since 1970; null for a role started by a wrk that did not record it. */
   startedAt: number | null;
+  /** The role instance: a random id that is new on every start and restart of the pane's process. Empty for a role started by a wrk that did not tag it. */
+  instance: string;
   /** When the process of a dead pane ended, in ms since 1970, as tmux reports it; otherwise null. */
   diedAt: number | null;
   /** True while tmux copies the pane's output to a command (`pipe-pane`): the role's output log is being written. */
@@ -28,19 +30,46 @@ export interface PaneInfo {
 
 export interface TmuxResult { code: number; stdout: string; stderr: string }
 
-export function tmux(args: string[], socket = tmuxSocket(), maxBuffer = 4 << 20): Promise<TmuxResult> {
+/** The exit code given to a tmux call that did not answer in time. */
+export const TMUX_TIMEOUT_CODE = 124;
+const TMUX_TIMEOUT_MS = 15_000;
+
+export function tmux(args: string[], socket = tmuxSocket(), maxBuffer = 4 << 20, timeout = TMUX_TIMEOUT_MS): Promise<TmuxResult> {
   return new Promise((resolvePromise) => {
-    execFile('tmux', ['-L', socket, '-f', tmuxConfFile(), ...args], { maxBuffer }, (err, stdout, stderr) => {
-      const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? ((err as { code: number }).code) : 1) : 0;
+    execFile(process.env.SOLWRK_TMUX || 'tmux', ['-L', socket, '-f', tmuxConfFile(), ...args], { maxBuffer, timeout }, (err, stdout, stderr) => {
+      const e = err as { code?: unknown; killed?: boolean } | null;
+      const code = e ? (e.killed ? TMUX_TIMEOUT_CODE : typeof e.code === 'number' ? e.code : 1) : 0;
       resolvePromise({ code, stdout, stderr });
     });
   });
 }
 
+/**
+ * What a read of the panes says about the runtime:
+ *
+ *   ok         the list is what runs now
+ *   no-server  tmux has no server on the socket: nothing runs there
+ *   failed     tmux did not answer, or answered with an error: nothing is known
+ *
+ * `failed` is never "nothing runs". Whoever starts, stops or retires on a snapshot must
+ * leave everything alone on `failed`.
+ */
+export type SnapshotStatus = 'ok' | 'no-server' | 'failed';
+export interface PaneSnapshot { status: SnapshotStatus; panes: PaneInfo[]; error: string }
+
+/**
+ * tmux's own words for "there is no server on this socket": nobody listens on it, or the
+ * socket file is not there. Any other failure to connect (no permission, a path that is not
+ * a socket) says nothing about what runs and stays `failed`.
+ */
+const NO_SERVER = /no server running|error connecting to .*\((no such file or directory|connection refused)\)/i;
+export const snapshotStatus = (res: TmuxResult): SnapshotStatus => (res.code === 0 ? 'ok' : res.code !== TMUX_TIMEOUT_CODE && NO_SERVER.test(res.stderr) ? 'no-server' : 'failed');
+
 const SEP = '|||';
 const FIELDS = [
   '#{session_name}', '#{pane_dead}', '#{pane_dead_status}', '#{session_attached}', '#{window_activity}',
   '#{pane_current_command}', '#{@solwrk_workload}', '#{@solwrk_role}', '#{@solwrk_name}', '#{@solwrk_started}', '#{pane_dead_time}', '#{pane_pipe}',
+  '#{@solwrk_instance}',
   '#{@solwrk_file}', // last: a path may contain the separator
 ];
 
@@ -63,7 +92,8 @@ export const uncollected = (pane: PaneInfo): boolean => pane.dead && pane.exitSt
 const nudged = new Set<string>();
 
 /**
- * Every pane on the socket. An absent server is an empty list, not an error.
+ * Every pane on the socket. An absent server is an empty list, and so is a read that failed:
+ * for display only. Code that acts on the list uses `snapshotPanes`.
  *
  * A pane that is `uncollected` makes tmux run one empty job first: the end of that job is a
  * SIGCHLD, and on it tmux collects every child that has ended, the pane's process among
@@ -71,23 +101,32 @@ const nudged = new Set<string>();
  * time of death.
  */
 export async function listPanes(socket = tmuxSocket()): Promise<PaneInfo[]> {
-  const read = async (): Promise<PaneInfo[]> => {
+  return (await snapshotPanes(socket)).panes;
+}
+
+/** The panes on the socket with what the read is worth (see `SnapshotStatus`). */
+export async function snapshotPanes(socket = tmuxSocket()): Promise<PaneSnapshot> {
+  const read = async (): Promise<PaneSnapshot> => {
     const res = await tmux(['list-panes', '-a', '-F', FIELDS.join(SEP)], socket);
-    return res.code === 0 ? parsePanes(res.stdout, Date.now() / 1000) : [];
+    const status = snapshotStatus(res);
+    return { status, panes: status === 'ok' ? parsePanes(res.stdout, Date.now() / 1000) : [], error: status === 'failed' ? (res.code === TMUX_TIMEOUT_CODE ? 'tmux did not answer in time' : res.stderr.trim() || `tmux ended with status ${res.code}`) : '' };
   };
-  const panes = await read();
+  const first = await read();
+  const panes = first.panes;
   const key = (pane: PaneInfo): string => `${socket}\n${pane.session}\n${pane.startedAt ?? ''}`;
   const stuck = panes.filter((pane) => uncollected(pane) && !nudged.has(key(pane)));
-  if (stuck.length === 0) return panes;
+  if (stuck.length === 0) return first;
   if (nudged.size > 2000) nudged.clear();
   for (const pane of stuck) nudged.add(key(pane));
   // In the background: a job tmux waits for would hang this call if its own SIGCHLD were lost the same way.
   await tmux(['run-shell', '-b', 'true'], socket);
-  let now = panes;
+  let now = first;
   for (let i = 0; i < 10; i++) {
     await new Promise((r) => setTimeout(r, 15));
-    now = await read();
-    if (!now.some((pane) => uncollected(pane) && stuck.some((was) => was.session === pane.session))) break;
+    const again = await read();
+    if (again.status !== 'ok') break; // the first read stands: it was good
+    now = again;
+    if (!now.panes.some((pane) => uncollected(pane) && stuck.some((was) => was.session === pane.session))) break;
   }
   return now;
 }
@@ -114,7 +153,8 @@ export function parsePanes(stdout: string, now: number): PaneInfo[] {
       startedAt: timeOf(f[9], 1),
       diedAt: f[1] === '1' ? timeOf(f[10], 1000) : null,
       piped: f[11] === '1',
-      file: f.slice(12).join(SEP),
+      instance: f[12],
+      file: f.slice(13).join(SEP),
     });
   }
   return out;

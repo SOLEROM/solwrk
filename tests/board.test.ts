@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -59,11 +59,16 @@ describe('board fold', () => {
     expect(() => rowFromPairs('t9', ['novalue'])).toThrow();
   });
 
-  it('appends whole lines under a lock', () => {
+  it('appends whole lines, and ends a cut-off line first', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'solwrk-board-')), 'deep', 'q.jsonl');
     for (let i = 0; i < 20; i++) appendRow(file, { id: `t${i % 4}`, n: i });
     expect(readFileSync(file, 'utf8').trim().split('\n')).toHaveLength(20);
     expect(foldFile(file).rows.map((r) => r.n)).toEqual([16, 17, 18, 19]);
+    appendFileSync(file, '{"id":"cut","n":');
+    appendRow(file, { id: 'whole', n: 1 });
+    const fold = foldFile(file);
+    expect(fold.skipped).toEqual([21]);
+    expect(fold.rows.find((r) => r.id === 'whole')).toMatchObject({ n: 1 });
   });
 });
 

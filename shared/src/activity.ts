@@ -4,9 +4,10 @@
 // object (`claude --settings …`). Its hooks run runner/activity-hook.sh, which appends one
 // line per event to <state dir>/activity/<workload>/<role>.jsonl:
 //
-//   {"ts":1795700725,"e":"prompt"}
+//   {"ts":1795700725,"e":"prompt","i":"<role instance>"}
 //
-// A line holds a time and one of the words below, nothing else: the hook never reads the
+// A line holds a time, one of the words below and the role instance (`WRK_INSTANCE`: one
+// start of the role's process), nothing else: the hook never reads the
 // prompt or the tool payload, never prints (so nothing enters Claude's context), and always
 // exits 0 (so it cannot block a tool or a turn).
 //
@@ -70,6 +71,13 @@ export const FAILURE_COMMAND = 'role-failed';
  */
 const PAUSE_NOTIFICATION = 'permission_prompt';
 export const PAUSED_ARG = 'paused';
+/**
+ * The session of a role ended (`SessionEnd`). On a fenced board the runner then looks, a
+ * moment later, whether the role's process is gone while it held a task
+ * (`wrk role-failed ended` starts that pass; runner/src/failed.ts).
+ */
+const END_EVENT = 'SessionEnd';
+export const ENDED_ARG = 'ended';
 export const FAILURE_TIMEOUT_S = 30; // a Node start, and one line typed into the manager's pane
 const TAIL_BYTES = 4096;
 
@@ -87,6 +95,7 @@ export function hookSettings(script = hookScript(), wrk = join(binDir(), 'wrk'))
   for (const { event, word, matcher } of HOOKS) {
     const commands = [{ type: 'command', command: `${shellQuote(script)} ${word}`, timeout: HOOK_TIMEOUT_S }];
     if (event === FAILURE_EVENT) commands.push({ type: 'command', command: `${shellQuote(wrk)} ${FAILURE_COMMAND}`, timeout: FAILURE_TIMEOUT_S });
+    if (event === END_EVENT) commands.push({ type: 'command', command: `${shellQuote(wrk)} ${FAILURE_COMMAND} ${ENDED_ARG}`, timeout: HOOK_TIMEOUT_S });
     hooks[event] = [matcher ? { matcher, hooks: commands } : { hooks: commands }];
   }
   const paused = { type: 'command', command: `${shellQuote(wrk)} ${FAILURE_COMMAND} ${PAUSED_ARG}`, timeout: FAILURE_TIMEOUT_S };
@@ -95,7 +104,7 @@ export function hookSettings(script = hookScript(), wrk = join(binDir(), 'wrk'))
 }
 
 /** The line the launcher writes first, so that a fresh file means "hooks are on, nothing happened yet". */
-export const activityLine = (word: HookEvent, now = Date.now()): string => `${JSON.stringify({ ts: Math.floor(now / 1000), e: word })}\n`;
+export const activityLine = (word: HookEvent, now = Date.now(), instance?: string): string => `${JSON.stringify({ ts: Math.floor(now / 1000), e: word, ...(instance ? { i: instance } : {}) })}\n`;
 
 /**
  * The line `wrk role-failed` writes: the `fail` word with the error type and the error text.

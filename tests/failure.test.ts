@@ -112,11 +112,13 @@ describe('a failure in the activity file', () => {
     expect(foldActivity(fail + activityLine('prompt', 6000) + failureLine('invalid_request', 'x', 7000, true))).toEqual({ state: 'working', ts: 6 });
   });
 
-  it('is written by a second command of the StopFailure hook only', () => {
+  it('is written by a second command of the StopFailure hook', () => {
     const { hooks } = hookSettings('/opt/hook.sh', "/opt/it's/wrk") as { hooks: Record<string, { hooks: { command: string; timeout: number }[] }[]> };
     expect(hooks.StopFailure[0].hooks.map((h) => h.command)).toEqual(["'/opt/hook.sh' stop", "'/opt/it'\\''s/wrk' role-failed"]);
     expect(hooks.StopFailure[0].hooks[1].timeout).toBeGreaterThanOrEqual(20);
-    for (const [event, list] of Object.entries(hooks)) if (event !== 'StopFailure') expect(list[0].hooks).toHaveLength(1);
+    for (const [event, list] of Object.entries(hooks)) if (event !== 'StopFailure' && event !== 'SessionEnd') expect(list[0].hooks).toHaveLength(1);
+    // the end of a session: a reconcile pass of a fenced board is started, and the hook returns at once
+    expect(hooks.SessionEnd[0].hooks.map((h) => [h.command, h.timeout])).toEqual([["'/opt/hook.sh' end", 5], ["'/opt/it'\\''s/wrk' role-failed ended", 5]]);
     // the paused session: one more entry of Notification, beside the idle one
     expect(hooks.Notification.map((n) => [(n as { matcher?: string }).matcher, n.hooks[0].command])).toEqual([
       ['idle_prompt', "'/opt/hook.sh' idle"], ['permission_prompt', "'/opt/it'\\''s/wrk' role-failed paused"]]);

@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -5,7 +6,7 @@ import { attachCommand } from '../shared/src/ids.js';
 import { parsePanes, uncollected, type PaneInfo } from '../shared/src/tmux.js';
 import { roleStates } from '../runner/src/ops.js';
 import { loadWorkload } from '../shared/src/spec.js';
-import { isolate, killServer, makeProject, sleep, tmuxRaw, until, wrk } from './helpers.js';
+import { isolate, killServer, makeProject, sleep, tmuxRaw, until, wrk, WRK } from './helpers.js';
 
 const { dir, socket } = isolate('runner');
 const file = makeProject(dir);
@@ -84,6 +85,35 @@ describe('wrk against a real tmux server', () => {
     expect(wrk(['up', 'demo', 'ask']).out).toMatch(/ask\s+started/);
   });
 
+  it('refuses a second workload file with the name of one that runs', () => {
+    const twin = join(dir, 'twin', 'workload.yaml');
+    mkdirSync(join(dir, 'twin'));
+    writeFileSync(twin, 'name: demo\nname_prefix: "tw-"\nroles:\n  - { id: extra, kind: shell, command: "exec sh" }\n  - { id: mgr, prompt: "builtin:mgr" }\n');
+    expect(state('mgr')).toBe('up');
+    for (const verb of ['up', 'restart']) {
+      const res = wrk([verb, twin, 'extra']);
+      expect(res.code).toBe(1);
+      expect(res.out).toMatch(new RegExp(`extra\\s+refused — a workload named "demo" already runs from ${file.replace(/[.]/g, '\\.')}`));
+    }
+    expect(tmuxRaw(socket, ['list-sessions', '-F', '#{session_name}'])).not.toContain('demo__extra');
+  });
+
+  it('runs two `wrk up` at once one after the other: each role is started once', async () => {
+    wrk(['down', 'demo', 'ask', 'wrk-beta']);
+    const run = (): Promise<string> => new Promise((r) => execFile(WRK, ['up', 'demo', 'ask', 'wrk-beta'], (_err, out) => r(String(out))));
+    const [a, b] = await Promise.all([run(), run()]);
+    for (const role of ['ask', 'wrk-beta']) {
+      const said = [a, b].map((out) => (out.match(new RegExp(`${role}\\s+(started|already up)`)) ?? [])[1]).sort();
+      expect(said).toEqual(['already up', 'started']);
+    }
+    expect(tmuxRaw(socket, ['list-sessions', '-F', '#{session_name}']).split('\n').filter((n) => n === 'demo__ask')).toHaveLength(1);
+    const tag = (role: string): string => tmuxRaw(socket, ['display-message', '-p', '-t', `=demo__${role}:`, '#{@solwrk_instance}']).trim();
+    expect(tag('ask')).toMatch(/^[0-9a-f-]{36}$/);
+    const before = tag('ask');
+    wrk(['restart', 'demo', 'ask']);
+    expect(tag('ask')).not.toBe(before); // a restart is a new instance
+  });
+
   it('stops one role, then the whole workload, and resumes from the ledger', async () => {
     expect(wrk(['down', 'demo', 'ask']).out).toMatch(/ask\s+stopped/);
     expect(state('ask')).toBe('missing');
@@ -139,19 +169,19 @@ describe('the pane listing', () => {
 
   it('reads the start time and the time of death before the file', () => {
     const [up, dead, old] = parsePanes([
-      line('demo__mgr', '0', '', '1', '1000', 'node', 'demo', 'mgr', 'demo-mgr', '1800000000123', '', '1', '/p/a|||b/workload.yaml'),
-      line('demo__quick', '1', '3', '0', '990', 'sh', 'demo', 'quick', '', '1799999999000', '1800000001', '0', '/p/workload.yaml'),
-      line('demo__old', '0', '', '0', '0', 'sh', 'demo', 'old', '', '', '', '', '/p/workload.yaml'),
+      line('demo__mgr', '0', '', '1', '1000', 'node', 'demo', 'mgr', 'demo-mgr', '1800000000123', '', '1', 'i-1', '/p/a|||b/workload.yaml'),
+      line('demo__quick', '1', '3', '0', '990', 'sh', 'demo', 'quick', '', '1799999999000', '1800000001', '0', '', '/p/workload.yaml'),
+      line('demo__old', '0', '', '0', '0', 'sh', 'demo', 'old', '', '', '', '', '', '/p/workload.yaml'),
       line('too', 'short'),
     ].join('\n'), 1010);
-    expect(up).toMatchObject({ session: 'demo__mgr', dead: false, quietFor: 10, name: 'demo-mgr', startedAt: 1800000000123, diedAt: null, piped: true, file: '/p/a|||b/workload.yaml' });
+    expect(up).toMatchObject({ session: 'demo__mgr', dead: false, quietFor: 10, name: 'demo-mgr', startedAt: 1800000000123, diedAt: null, piped: true, instance: 'i-1', file: '/p/a|||b/workload.yaml' });
     expect(dead).toMatchObject({ dead: true, exitStatus: 3, startedAt: 1799999999000, diedAt: 1800000001000, piped: false, file: '/p/workload.yaml' });
     expect(old).toMatchObject({ role: 'old', startedAt: null, diedAt: null, quietFor: null, file: '/p/workload.yaml' });
   });
 
   it('tells a closed pane whose process tmux has not collected', () => {
     // tmux then prints pane_dead=1 with neither a status nor a time of death; listPanes makes it collect
-    const row = (dead: string, status: string, died: string): PaneInfo => parsePanes(line('demo__quick', dead, status, '0', '990', 'sh', 'demo', 'quick', '', '1799999999000', died, '0', '/p/workload.yaml'), 1010)[0];
+    const row = (dead: string, status: string, died: string): PaneInfo => parsePanes(line('demo__quick', dead, status, '0', '990', 'sh', 'demo', 'quick', '', '1799999999000', died, '0', '', '/p/workload.yaml'), 1010)[0];
     expect(uncollected(row('1', '', ''))).toBe(true);
     expect(row('1', '', '')).toMatchObject({ dead: true, exitStatus: null, diedAt: null });
     expect(uncollected(row('1', '3', '1800000001'))).toBe(false);
@@ -161,7 +191,7 @@ describe('the pane listing', () => {
   });
 
   it('takes a start time that is not a number as not known', () => {
-    const [pane] = parsePanes(line('s', '0', '', '0', '5', 'sh', 'demo', 'r', '', 'soon', 'x', '', ''), 10);
+    const [pane] = parsePanes(line('s', '0', '', '0', '5', 'sh', 'demo', 'r', '', 'soon', 'x', '', '', ''), 10);
     expect(pane).toMatchObject({ startedAt: null, diedAt: null, file: '' });
   });
 });

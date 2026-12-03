@@ -263,6 +263,28 @@ describe('registry and lifecycle gateway', () => {
     await until(() => seen.some((e) => e.t === 'changed' && e.what === 'findings') && seen.some((e) => e.t === 'changed' && e.what === 'board'));
     ws.close();
   });
+
+  it('gives a page that connects the picture of that moment, not the one of the last poll', async () => {
+    const { createCockpit } = await import('../backend/src/server.js');
+    // A cockpit that will not poll again while this test runs: what it has is from its start.
+    const slow = await createCockpit({ port: 0, token: TOKEN, workloads: [file], pollMs: 600_000, staticDir: join(dir, 'no-frontend'), helpDir: join(dir, 'help') });
+    const was = port;
+    try {
+      port = slow.port;
+      const ask = (snapshot: any): string => snapshot.workloads.find((w: any) => w.id === 'demo').roles.find((r: any) => r.id === 'ask').runtime;
+      expect(wrk(['up', file, 'ask']).code).toBe(0); // from a shell: the cockpit is not told
+      const ws = socketTo('/ws/events');
+      const first = await new Promise<any>((r) => ws.once('message', (d) => r(JSON.parse(String(d)))));
+      ws.close();
+      expect(first.t).toBe('snapshot');
+      expect(ask(first.data)).toBe('up');
+      wrk(['down', file, 'ask']);
+      expect(ask((await call('GET', '/api/workloads')).json.data)).toBe('missing');
+    } finally {
+      port = was;
+      await slow.close();
+    }
+  });
 });
 
 describe('PTY broker', () => {
@@ -591,7 +613,7 @@ describe('config layers', () => {
   it('lists the general file, the local file and every workload file', async () => {
     const tree = (await call('GET', '/api/config/tree')).json.data;
     expect(tree.map((e: any) => [e.layer, e.id, e.exists, e.form])).toEqual([
-      ['general', 'solwrk.yaml', false, 'settings'], ['local', 'config.yaml', false, 'settings'], ['local', 'shortcuts.yaml', false, 'shortcuts'],
+      ['general', 'solwrk.yaml', false, 'settings'], ['general', 'colors.yaml', false, 'colors'], ['local', 'config.yaml', false, 'settings'], ['local', 'shortcuts.yaml', false, 'shortcuts'],
       ['workload', file, true, 'workload'],
     ]);
     expect((await call('GET', '/api/config/tree', { auth: false })).status).toBe(401);

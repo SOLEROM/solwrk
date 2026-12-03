@@ -1,7 +1,7 @@
 // The board ledger: append-only JSON Lines, folded by id (deep merge, later rows win).
 // Same semantics as reference/demoRef1-ops/lib/board.sh, with one deliberate difference:
 // a malformed line is skipped and counted here, where the reference's `jq -s` gives up.
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export type Row = Record<string, unknown> & { id: string };
@@ -107,36 +107,39 @@ export function checkRow(row: Row, rules: BoardRules): { errors: string[]; warni
   return { errors, warnings };
 }
 
-function lock(file: string): () => void {
-  const lockFile = `${file}.lock`;
-  const deadline = Date.now() + 5000;
-  for (;;) {
-    try {
-      closeSync(openSync(lockFile, 'wx'));
-      return () => {
-        try { unlinkSync(lockFile); } catch { /* already gone */ }
-      };
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      try {
-        if (Date.now() - statSync(lockFile).mtimeMs > 10_000) unlinkSync(lockFile); // stale: holder died
-      } catch { /* raced with the holder's release */ }
-      if (Date.now() > deadline) throw new Error(`board: could not lock ${file} (remove ${lockFile} if no writer is running)`);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-    }
+/** True when the file exists, is not empty and does not end in a line break: its last line was cut off. */
+function cutOff(file: string): boolean {
+  let fd: number;
+  try {
+    fd = openSync(file, 'r');
+  } catch {
+    return false;
+  }
+  try {
+    const size = fstatSync(fd).size;
+    if (size === 0) return false;
+    const last = Buffer.alloc(1);
+    readSync(fd, last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } finally {
+    closeSync(fd);
   }
 }
 
-/** Append one row as one full line, under a lock. */
-export function appendRow(file: string, row: Row): void {
+/**
+ * Append one record as one full line. A file whose last line was cut off (a writer died in
+ * the middle) gets its line break first, so the new record never runs into the old one.
+ *
+ * This does not lock. Whoever must read and append as one step holds the board's lock
+ * around both (`withLock(boardLock(file), …)`, shared/src/lock.ts).
+ */
+export function appendLine(file: string, record: unknown): void {
   mkdirSync(dirname(file), { recursive: true });
-  const release = lock(file);
-  try {
-    appendFileSync(file, JSON.stringify(row) + '\n');
-  } finally {
-    release();
-  }
+  appendFileSync(file, `${cutOff(file) ? '\n' : ''}${JSON.stringify(record)}\n`);
 }
+
+/** Append one row as one full line. */
+export const appendRow = (file: string, row: Row): void => appendLine(file, row);
 
 const cell = (value: unknown): string =>
   value === undefined || value === null ? '-' : typeof value === 'string' ? value : JSON.stringify(value);

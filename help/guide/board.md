@@ -69,11 +69,113 @@ it wins over the pane and the folder. See
 It prints the id, the front and the title, separated by tabs. It prints nothing when no
 task is ready.
 
+## A fenced board
+
+On a plain board any row can set any field, so two managers can both claim one task, a
+worker that was restarted can still mark an old task done, and a task whose worker died
+stays `claimed` until someone notices. A fenced board closes these. Turn it on in the
+workload file, together with the activity hooks it needs:
+
+```yaml
+activity_hooks: true
+board:
+  file: board/queue.jsonl
+  fenced: true
+```
+
+The ledger is fenced from its `init` row on. `wrk up` writes that row for a board that has
+no claimed task; `wrk board init` does it by hand. Tasks from before keep their status.
+From then on a task changes state only through these commands, and the board checks each
+one against the state the earlier rows left:
+
+| Command | Who | From → to |
+|---------|-----|-----------|
+| `wrk task ID key=value …` | manager, you | creates the task as `open`, or edits its text. It never sets `status`, `owner` or `result`. |
+| `wrk claim ID --for ROLE` | manager | `open` → `claimed`, for a role that is up now. `wrk claim --next [FRONT] --for ROLE` picks the task. Prints the attempt number and the message to send. |
+| `wrk complete ID --attempt N [--result PATH]` | the owner | `claimed` → `done` |
+| `wrk fail ID --attempt N --error TYPE [--detail TEXT]` | the owner | `claimed` → `blocked` |
+| `wrk release ID --why TEXT` | manager, you | `claimed` → `open` |
+| `wrk cancel ID --why TEXT` | manager, you | `open`, `claimed`, `blocked` → `dropped` |
+| `wrk reopen ID --why TEXT` | manager, you | `done`, `blocked`, `dropped` → `open` |
+
+What the board holds to:
+
+- **One claim per task, per front and per worker.** Of two claims that arrive together,
+  one is written.
+- **An attempt number.** Every claim of a task has the next number; it is never used
+  again. The worker gets it in the dispatch and gives it back in `wrk complete`. A
+  completion for an older attempt is refused, also from the same worker.
+- **A role instance.** Every start and restart of a role is a new instance. A claim names
+  the instance it was given to, and a process from before a restart cannot complete it.
+- **A row that does not fit changes nothing.** It stays in the file, and `wrk status` and
+  the board panel report it as *ignored* with its line and the reason. That holds for a
+  row appended by hand too.
+
+A refused command ends with status 3 and says what to do next:
+
+```
+wrk: refused: t007 attempt 1: attempt 1 is not current (current=2)
+  next: t007 is now claimed (attempt 2, owner wrk-api); stop work on attempt 1 and tell team:mgr
+```
+
+A result path must be a file inside the workload's root. A task may carry
+`idempotent=true` and `max_attempts=N`: only then is it opened again by itself after an
+interruption (see below); otherwise it becomes `blocked` and waits for a decision.
+
+### Events
+
+What a role must hear about is kept until it says it has heard: a completion, a failure, a
+worker that went away. `wrk events` shows the unread events of whoever asks;
+`wrk events --ack ID …` acknowledges them; `wrk status` shows a role its events too.
+Outside a role's pane `wrk events` shows every unread event of the board. Events survive a
+restart of the role they are for.
+
+| Event | Meaning | Read by |
+|-------|---------|---------|
+| `completed` | a task is done | showing it |
+| `attempt_retired` | a claim was taken back | showing it |
+| `task_failed` | the owner could not finish; the task is blocked | `--ack` |
+| `recovery_required` | a claim was interrupted and the task is blocked | `--ack` |
+| `role_failed` | an API error ended a role's turn | `--ack` |
+| `role_exited` | a role's process went away while it held a task | `--ack` |
+| `claim_no_activity`, `claim_stalled`, `session_ended` | the owner has not started a turn 2 minutes after the claim, shows nothing for 20 minutes, or ended its session while its pane lives. The task is not changed. | `--ack` |
+| `ignored_row` | a ledger row was ignored; for you, not for a role | `--ack` |
+
+A line `[wrk] N unread events — run: wrk events` typed into an agent's pane is the runner's
+hint that events wait. It is typed at once for events no peer reports (a failed or vanished
+role, an interruption), and otherwise only when an event stays unread: a worker's own
+reply is the normal wake-up. The hint is repeated with growing pauses until the events are
+read.
+
+### Recovery
+
+`wrk reconcile` is one pass over the board and the running roles:
+
+- a claim whose owner is gone, exited, or runs as another instance is retired: the task
+  becomes `blocked` with a `recovery_required` event, or `open` again when it is
+  `idempotent` and has attempts left;
+- unread events that are due are offered again;
+- an event that a command wrote the ledger row for and then died is written.
+
+It runs at the end of `wrk up`, `restart` and `down`, and a moment after a role's session
+ends. Give a fenced workload a pane that repeats it once a minute:
+
+```yaml
+  - id: recon
+    kind: shell
+    command: "exec wrk reconcile --watch"
+```
+
+`wrk restart` and `wrk down` retire the claims of the roles they touch before they stop
+them. When tmux does not answer, nothing is retired, started or stopped: an unknown state
+is never taken for "nothing runs".
+
 ## In the cockpit
 
 **board** under a workload opens the folded board as a table. The columns are the
 board's `columns`. Click a row to see every other field of the task. The panel is
-read-only and reloads when the file changes. The head of the panel shows the number of
+read-only and reloads when the file changes. For a fenced board the line under the table
+says so, and counts the ignored rows and the unread events. The head of the panel shows the number of
 tasks per status, always for the whole board.
 
 ### Sort, filter and search

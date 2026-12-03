@@ -386,7 +386,8 @@ After each command, read its output:
 When you stop early: write no further row. Say which tasks are on the board and which
 are not, by id, and show the message as it was printed. Check with `wrk fold` if you
 are not sure whether a row went in. Do not run the same command a second time without
-that check. `could not lock …` means another writer left a lock file behind; the manual
+that check. `cannot lock …` means another writer held the ledger for 30 s, or `flock`
+is missing; the manual
 (`help/reference/troubleshooting.md`, "The board") says what to do, and it is the
 operator who does it.
 
@@ -429,3 +430,11 @@ End with:
 Then stay available. More tasks for the same objective go through the same steps:
 the table, a yes, then the rows. A change to a task you appended is a later row for its
 id, shown first and written after a yes.
+
+## A fenced board
+
+On a fenced board (`wrk status` says `…, fenced`) `wrk task` creates a task as `open`
+whatever the row says: `status=open` is accepted and left out, any other `status`, an
+`owner` or a `result` is refused with status 3. A task that may be repeated after an
+interruption can carry `idempotent=true max_attempts=<n>`; without them it is never
+started again by itself. Nothing else changes for planning.

@@ -26,6 +26,13 @@
 | A role with a local model starts, then every turn fails | The local model server is not running at `local_model_url`, or it does not have the model. The Config view lists what the server has. For Ollama: `ollama list`, `ollama pull <model>`. |
 | A model list in the Config view says the local server could not be asked | Nothing answers at `local_model_url` (app settings, **Models**). Start the server or correct the address, save, and open the file again. |
 | `"claude" is not on PATH` under the service | Run `deploy/systemd/install.sh` again from a shell where `claude` is found. Its `PATH` is written into the unit. |
+| `wrk: refused: …` with status 3 | A command of a fenced board did not fit the board's state, and nothing was written. The line `next:` says what to do. See [A fenced board](../guide/board.md#a-fenced-board). |
+| A task is `blocked` with `interrupted: …` | Its worker was restarted, stopped, or went away while it held the task. Look at what the worker left, then `wrk reopen <id> --why …` and claim it again, or `wrk cancel <id> --why …`. |
+| `wrk status` says rows were *ignored* | A row in the ledger was not a legal operation: written by hand, by a prompt that still uses `wrk task <id> status=…`, or for an attempt that is no longer current. It changed nothing. The line gives the row and the reason. |
+| `wrk up` says `refused: … is claimed, and a legacy claim does not say which session holds it` | The workload file asks for a fenced board and the ledger has a claimed task from before. Settle it with a plain row, which the ledger still takes until it is fenced (`wrk task <id> status=open`, or `status=done result=<path>`), then `wrk board init` or `wrk up`. |
+| `tmux did not answer …; nothing was changed` | tmux gave an error or no answer in 15 seconds. solWrk then starts, stops and retires nothing. Run the command again; `tmux -L solwrk list-sessions` shows what tmux says. |
+| `cannot lock: the flock command (util-linux) is not on PATH` | The board and lifecycle commands lock with `flock`. Install util-linux. |
+| `refused — a workload named "…" already runs from …` | Two workload files have the same `name:`. Give one another name. |
 | Two agents with the same name | Two workloads have a role with the same id. Set `name_prefix` in one of them. Until then a message to that name is not delivered: `SendMessage` answers that two agents have the name. `wrk` refuses the second one (next row). Agent names are also shared with Claude sessions that solWrk did not start; `wrk` cannot see those. |
 | `wrk up` says `refused — an agent named "…" already runs in workload …` | Another workload on this host runs an agent of that name. Set a different `name_prefix` in one of the two workload files, then start the role again. A role that is already running keeps its old name until it is restarted. |
 | The findings row shows no `(n unfiled)`, or a finding shows no writer | Filing is shown only when the workload has a role with the id `scribe`. The writer is the `owner` of the finding's task on the board: the file name must start with the task id, or the task's `result` must name the file. |
@@ -53,7 +60,7 @@
 |--------------|----------------------|
 | `N malformed rows skipped` | Some lines of the ledger are not valid JSON. They are ignored. Do not write to the file by hand; use `wrk task`. |
 | `status "…" is not one of: …` | The status is not in `status_enum` of the workload file. |
-| `could not lock …` | A writer died and left `<board file>.lock`. Remove that file if no `wrk task` is running. |
+| `cannot lock …: another writer held it for 30 s` | Another `wrk` command held the board's lock that long. Run the command again. The lock is a kernel lock on a file under `<state dir>/locks/`: it ends with its holder, so there is nothing to remove, and the file itself stays. |
 | `wrk next` prints nothing | No task is open with all its dependencies done, or none for that front. |
 
 ## Useful checks

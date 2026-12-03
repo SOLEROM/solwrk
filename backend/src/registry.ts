@@ -11,7 +11,7 @@ import { outputLogSize } from '../../shared/src/outputlog.js';
 import { tmuxSocket } from '../../shared/src/paths.js';
 import type { Activity, OtherTerminal, RoleView, Snapshot, WorkloadView } from '../../shared/src/protocol.js';
 import { loadWorkload, type Workload } from '../../shared/src/spec.js';
-import { captureScreen, isLogging, listPanes, paneFor, paneTimes, runtimeOf, type PaneInfo } from '../../shared/src/tmux.js';
+import { captureScreen, isLogging, listPanes, paneFor, paneTimes, runtimeOf, snapshotPanes, type PaneInfo } from '../../shared/src/tmux.js';
 
 interface Loaded { mtime: number; workload: Workload | null; error: string | null }
 export interface TerminalTarget { socket: string; session: string }
@@ -106,7 +106,11 @@ export class Registry extends EventEmitter {
 
   private async build(): Promise<Snapshot> {
     const socket = tmuxSocket();
-    const panes = await listPanes(socket);
+    // A tmux that did not answer says nothing about what runs: the last picture stays, and
+    // no role is shown as missing because of it.
+    const snap = await snapshotPanes(socket);
+    if (snap.status === 'failed' && this.last) return this.last;
+    const panes = snap.panes;
     // A file taken off the menu stays off, unless its roles run: those are always shown.
     const hidden = new Set(hiddenWorkloadFiles());
     const listed = [...this.configured, ...knownWorkloadFiles()].filter((f) => !hidden.has(f));

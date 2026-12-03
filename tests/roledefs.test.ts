@@ -10,8 +10,8 @@ const demo = () => buildRoles(loadWorkload(join(REPO, 'workloads', 'demo', 'work
 describe('the roles of a workload, as defined', () => {
   it('gives each role of the demo with the defaults applied', () => {
     const view = demo();
-    expect(view).toMatchObject({ workload: 'demo', namePrefix: 'demo-', activityHooks: true });
-    expect(view.roles.map((r) => r.id)).toEqual(['mgr', 'worker', 'sh']);
+    expect(view).toMatchObject({ workload: 'demo1', namePrefix: 'demo-', activityHooks: true });
+    expect(view.roles.map((r) => r.id)).toEqual(['mgr', 'worker', 'sh', 'recon']);
     const mgr = view.roles[0];
     expect(mgr).toMatchObject({
       kind: 'claude', name: 'demo-mgr', pin: true, defaultUp: true, front: null, model: null, error: null,
@@ -31,7 +31,7 @@ describe('the roles of a workload, as defined', () => {
   it('names the long texts in the command line instead of showing them', () => {
     const [mgr, , sh] = demo().roles;
     expect(mgr.launch).toBe(
-      'claude --name demo-mgr --permission-mode acceptEdits --allowedTools Bash Read Write Edit Grep Glob --disallowedTools Agent --append-system-prompt <prompt> --settings <activity hooks> <boot turn>');
+      'claude --name demo-mgr --permission-mode acceptEdits --allowedTools Bash Read Write Edit Grep Glob --disallowedTools Agent \'mcp__*\' --append-system-prompt <prompt> --settings <activity hooks> <boot turn>');
     expect(sh).toMatchObject({ kind: 'shell', name: 'sh', permissionMode: null, tools: [], prompt: null, boot: null, promptRef: null });
     expect(sh.launch).toBe('login shell ($SHELL -i)');
   });

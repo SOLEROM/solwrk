@@ -39,7 +39,9 @@ test('a preset from the bottom bar is applied, stored, and comes back after a re
   for (const role of ['mgr', 'wrk-alpha', 'wrk-beta']) await expect(terminal(page, c, role)).toBeVisible();
   await expect(terminal(page, c, 'sh')).toHaveCount(0);
   await expectSamePlaces(page, before);
-  await expect(screenOf(page, c, 'mgr')).toContainText('FAKE-CLAUDE'); // attached again, to the same session
+  // Attached again, to the same session. Not the first line of its output: in the narrow
+  // cell of the grid a long line wraps, and tmux then moves the top line into its history.
+  await expect(screenOf(page, c, 'mgr')).toContainText('name=e2e-mgr');
 });
 
 test('"All" shows every running role, "Knowledge" the lead with the board and the state folders', async ({ page }) => {

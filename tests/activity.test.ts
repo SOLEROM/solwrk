@@ -57,7 +57,7 @@ describe('the hook settings and script', () => {
       'PostToolUseFailure', 'PreToolUse', 'SessionEnd', 'Stop', 'StopFailure', 'UserPromptSubmit']);
     for (const [event, list] of Object.entries(hooks) as [string, any[]][]) {
       expect(list).toHaveLength(event === 'Notification' ? 2 : 1); // and the paused session: tests/failure.test.ts
-      expect(list[0].hooks).toHaveLength(event === 'StopFailure' ? 2 : 1); // and `wrk role-failed`: tests/failure.test.ts
+      expect(list[0].hooks).toHaveLength(event === 'StopFailure' || event === 'SessionEnd' ? 2 : 1); // and `wrk role-failed`: tests/failure.test.ts
       expect(list[0].hooks[0]).toMatchObject({ type: 'command', timeout: 5 });
       expect(list[0].hooks[0].command).toMatch(/^'\/opt\/it'\\''s here\/hook\.sh' (prompt|tool|ask|stop|idle|end)$/);
       expect(list[0].matcher).toBe(event === 'Notification' ? 'idle_prompt' : undefined);

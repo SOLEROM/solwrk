@@ -4,7 +4,10 @@ import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { ACTIVITY_ENV, activityFile, activityLine } from '../../shared/src/activity.js';
-import { appendRow, checkRow, foldFile, formatTable, nextTask, rowFromPairs } from '../../shared/src/board.js';
+import { appendRow, checkRow, formatTable, nextTask, rowFromPairs } from '../../shared/src/board.js';
+import { readBoard } from '../../shared/src/boardops.js';
+import { readEvents, unread } from '../../shared/src/events.js';
+import { boardLock, LockError, withLock } from '../../shared/src/lock.js';
 import { hiddenWorkloadFiles, hideWorkloadFile, knownWorkloadFiles, rememberWorkloadFile } from '../../shared/src/known.js';
 import { outputLogFile, outputLogRoot, sizeText } from '../../shared/src/outputlog.js';
 import { ensureDir, tmuxConfFile, tmuxSocket } from '../../shared/src/paths.js';
@@ -18,6 +21,8 @@ import { newWorkloadDir } from '../../backend/src/config.js';
 import { skillDown, skillUp } from './skillops.js';
 import { roleFailed } from './failed.js';
 import { deleteLogs, down, findRoles, logStates, restart, roleStates, up, type RoleResult } from './ops.js';
+import { claim, complete, decide, dispatchLine, fail, initBoard, needFenced, Refusal, showEvents, taskOp, whoAmI, type Done } from './fenced.js';
+import { reconcile, reconcileLine } from './reconcile.js';
 
 const HELP = `wrk — run a standing team of agents and shells from one workload.yaml
 
@@ -33,6 +38,19 @@ const HELP = `wrk — run a standing team of agents and shells from one workload
   wrk next [front]                     the top open, dependency-clear task
   wrk fold                             the folded board as JSON
   wrk task|next|fold --workload W …    the same on workload W (a file or a name), from any folder
+
+ on a fenced board (board.fenced: true in the workload file):
+  wrk board init                       fence the ledger (wrk up does it for a fresh board)
+  wrk claim TASK --for ROLE [--why T]  give a task to a role that is up; prints the attempt and what to send
+  wrk claim --next [FRONT] --for ROLE  the same for the top open task that can be claimed
+  wrk complete TASK --attempt N [--result PATH]    the owner: the task is done
+  wrk fail TASK --attempt N --error TYPE [--detail T]   the owner: it cannot be done
+  wrk release|cancel|reopen TASK --why T [--attempt N]  take a claim back / drop a task / open it again
+  wrk events [--all] [--ack ID …]      what you must hear about and have not acknowledged
+  wrk reconcile [workload] [--watch]   the recovery pass; --watch repeats it (the recon role)
+  wrk status [workload] --json         board, roles and unread events as JSON
+  wrk restart … --expect-instance ID   only if the role still runs as that instance
+  claim, complete, fail, release, cancel, reopen and events take --workload W like task.
   wrk logs    [workload] [roles…]      the output logs of the roles: file, size, written now or not
   wrk logs    [workload] --delete [roles…]   delete those logs (all of the workload if no role is named)
   wrk check   [workload]               validate a workload file and print what it expands to
@@ -47,6 +65,38 @@ uses $WRK_FILE (set inside every pane) or the workload.yaml found from this dire
 task, next and fold take it as --workload W (or --workload=W) only, anywhere after the command.`;
 
 class UsageError extends Error {}
+
+/** The exit status of a board command that was refused: nothing was written. */
+const REFUSED = 3;
+
+/**
+ * Take options out of the arguments: `flags` stand alone, `values` take the next argument
+ * (or `--name=value`). What remains is positional.
+ */
+function options(args: string[], flags: string[], values: string[]): { flag: Set<string>; value: Map<string, string>; rest: string[] } {
+  const flag = new Set<string>();
+  const value = new Map<string, string>();
+  const rest: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
+    const name = eq > 0 ? arg.slice(0, eq) : arg;
+    if (flags.includes(arg)) flag.add(arg);
+    else if (values.includes(name)) {
+      const v = eq > 0 ? arg.slice(eq + 1) : args[++i];
+      if (v === undefined || v === '') throw new UsageError(`${name} needs a value`);
+      value.set(name, v);
+    } else if (arg.startsWith('--')) throw new UsageError(`unknown option "${arg}"`);
+    else rest.push(arg);
+  }
+  return { flag, value, rest };
+}
+
+const attemptArg = (text: string | undefined): number | undefined => {
+  if (text === undefined) return undefined;
+  if (!/^[1-9]\d*$/.test(text)) throw new UsageError('--attempt takes a whole number above zero');
+  return Number(text);
+};
 
 function findUp(start: string): string | null {
   for (let dir = start; ; dir = dirname(dir)) {
@@ -147,11 +197,14 @@ async function teamRoles(verb: 'up' | 'down' | 'restart', workload: Workload, na
  * the roles are done one at a time and each result is printed as it is known: first
  * `{"total":N}`, then one JSON line per role.
  */
-async function life(op: typeof up, workload: Workload, roles: RoleSpec[], json: boolean, none: string): Promise<number> {
+async function life(op: (workload: Workload, roles: RoleSpec[]) => Promise<RoleResult[]>, workload: Workload, roles: RoleSpec[], json: boolean, none: string): Promise<number> {
   if (!json) {
     console.log(`workload ${workload.name}:`);
     if (roles.length === 0 && none) console.log(`  ${none}`);
-    return report(await op(workload, roles));
+    const code = report(await op(workload, roles));
+    const line = await settle(workload);
+    if (line) console.log(line);
+    return code;
   }
   console.log(JSON.stringify({ total: roles.length }));
   let code = 0;
@@ -160,8 +213,28 @@ async function life(op: typeof up, workload: Workload, roles: RoleSpec[], json: 
     console.log(JSON.stringify(result));
     if (!result.ok) code = 1;
   }
+  await settle(workload); // once per operation, and silent: the lines above are the whole answer
   return code;
 }
+
+/** After a lifecycle operation on a fenced workload: one reconcile pass. It never fails the operation. */
+async function settle(workload: Workload): Promise<string> {
+  if (!workload.board?.fenced) return '';
+  try {
+    return reconcileLine(workload.name, await reconcile(workload));
+  } catch (err) {
+    return `reconcile ${workload.name}: not done (${(err as Error).message})`;
+  }
+}
+
+/** Before the roles of a fenced workload start: its ledger is fenced, or the start is refused. */
+async function fenceFirst(workload: Workload): Promise<void> {
+  if (!workload.board?.fenced) return;
+  if (await initBoard(workload.board) === 'initialized') console.error(`board ${workload.board.rel}: fenced (init row written)`);
+}
+
+/** The roles of a fenced workload need a pane that runs `wrk reconcile --watch`. */
+const hasWatcher = (workload: Workload): boolean => workload.roles.some((r) => r.kind === 'shell' && /\bwrk\s+reconcile\b.*--watch/.test(r.command ?? ''));
 
 function which(cmd: string): string | null {
   if (cmd.includes('/')) return existsSync(cmd) ? resolve(cmd) : null;
@@ -209,7 +282,7 @@ function prepareActivity(workload: Workload, roleId: string): void {
   try {
     if (!workload.activityHooks) return rmSync(file, { force: true });
     ensureDir(dirname(file));
-    writeFileSync(file, activityLine('start'), { mode: 0o600 });
+    writeFileSync(file, activityLine('start', Date.now(), process.env.WRK_INSTANCE), { mode: 0o600 });
     process.env[ACTIVITY_ENV] = file;
   } catch (err) {
     console.error(`wrk launch: activity hooks are off for ${roleId}: ${(err as Error).message}`);
@@ -265,21 +338,63 @@ function become(argv: string[], cwd: string, what: string): never {
   process.exit(res.status ?? 1);
 }
 
-async function status(workload: Workload): Promise<number> {
+async function status(workload: Workload, json = false): Promise<number> {
+  const who = whoAmI(workload);
+  const fold = workload.board ? readBoard(workload.board.file) : null;
+  const states = await roleStates(workload);
+  if (json) {
+    const events = workload.board ? unread(readEvents(workload.board.file)) : [];
+    const fronts = fold ? [...new Set(fold.rows.map((r) => r[workload.board!.frontField]).filter((f): f is string => typeof f === 'string' && f !== ''))] : [];
+    console.log(JSON.stringify({
+      workload: workload.name, file: workload.file,
+      board: fold && workload.board ? {
+        file: workload.board.rel, fenced: fold.fenced, tasks: fold.rows, malformed: fold.malformed, skipped: fold.skipped, ignored: fold.ignored,
+        next: Object.fromEntries([['', nextTask(fold.rows, workload.board.frontField)?.id ?? null], ...fronts.map((f) => [f, nextTask(fold.rows, workload.board!.frontField, f)?.id ?? null])]),
+      } : null,
+      roles: states.map((s) => ({ id: s.role.id, name: s.role.name, kind: s.role.kind, front: s.role.front, runtime: s.runtime, instance: s.instance })),
+      events: { unread: events.length, list: events },
+    }, null, 2));
+    return 0;
+  }
   console.log(`workload ${workload.name}  (${workload.file})`);
-  if (workload.board) {
-    const fold = foldFile(workload.board.file);
+  if (workload.board && fold) {
     console.log(`\nboard ${workload.board.rel}: ${fold.rows.length} task(s)` +
-      (fold.malformed ? `, ${fold.malformed} malformed row(s) skipped` : ''));
-    if (fold.rows.length > 0) console.log(formatTable(fold.rows, workload.board.columns));
+      (fold.fenced ? ', fenced' : '') +
+      (fold.malformed ? `, ${fold.malformed} malformed row(s) skipped` : '') +
+      (fold.ignored.length ? `, ${fold.ignored.length} row(s) ignored` : ''));
+    const columns = fold.fenced && !workload.board.columns.includes('attempt') ? [...workload.board.columns, 'attempt'] : workload.board.columns;
+    if (fold.rows.length > 0) console.log(formatTable(fold.rows, columns));
+    for (const row of fold.ignored.slice(-10)) console.log(`  ignored: line ${row.line}${row.op ? ` (${row.op} ${row.id})` : ` (${row.id})`}: ${row.reason}`);
+    if (workload.board.fenced && !fold.fenced) console.log('  the workload file asks for a fenced board, and the ledger is not fenced yet: wrk board init');
+    if (!workload.board.fenced && fold.fenced) console.log('  the ledger is fenced, and the workload file does not say `board.fenced: true`: its commands are refused here');
   }
   console.log(`\nroles (tmux socket "${tmuxSocket()}"):`);
   const now = Date.now();
-  for (const s of await roleStates(workload)) {
+  for (const s of states) {
     const since = uptimeNote(s, now);
     console.log(`  ${s.role.id.padEnd(18)} ${s.runtime.padEnd(8)} ${s.role.kind}${s.role.kind === 'claude' ? `  --name ${s.role.name}` : ''}${since && `  (${since})`}${s.logging ? '  [output logged]' : ''}`);
   }
+  if (fold?.fenced) await note(workload, who);
   return 0;
+}
+
+/** After a board command: the caller's unread events. A role's are shown; a person is told how many there are. */
+async function note(workload: Workload, who = whoAmI(workload)): Promise<void> {
+  if (who.actor !== 'role') {
+    const left = workload.board ? unread(readEvents(workload.board.file)).length : 0;
+    if (left > 0) console.log(`\n${left} unread event${left === 1 ? '' : 's'}: wrk events${process.env.WRK_FILE ? '' : ` --workload ${workload.name}`}`);
+    return;
+  }
+  const { lines, left } = await showEvents(workload, who);
+  if (lines.length === 0) return;
+  console.log(`\nevents for you (${lines.length}):`);
+  for (const line of lines) console.log(`  ${line}`);
+  if (left > 0) console.log(`  ${left} of them stay until you acknowledge: wrk events --ack <id>`);
+}
+
+/** Print what a board operation did. */
+function said(done: Done, text: string): void {
+  console.log(done.kind === 'noop' ? `no change: ${text}` : text);
 }
 
 function needBoard(workload: Workload): NonNullable<Workload['board']> {
@@ -313,8 +428,10 @@ async function main(argv: string[]): Promise<number> {
       const { workload, rest } = pick(flags.args);
       const roles = flags.all ? await teamRoles('up', workload, rest) : rest.length ? findRoles(workload, rest) : workload.roles.filter((r) => r.defaultUp);
       rememberWorkloadFile(workload.file);
+      await fenceFirst(workload);
       const code = await life(up, workload, roles, flags.json, flags.all ? 'nothing to start: every role is up' : '');
       if (flags.json) return code;
+      if (workload.board?.fenced && !hasWatcher(workload)) console.log('note: this fenced workload has no role that runs `wrk reconcile --watch`; a lost wake-up or a dead worker is then only seen at the next wrk up, restart or down.');
       if (workload.outputLog) console.log(`output log: ON. Everything these roles print is kept in ${join(outputLogRoot(), workload.name)} (wrk logs ${workload.name})`);
       console.log(`attach: wrk attach ${workload.name} <role>   ·   cockpit: run.sh in the solwrk folder`);
       return code;
@@ -326,11 +443,15 @@ async function main(argv: string[]): Promise<number> {
       return life(down, workload, roles, flags.json, flags.all ? 'nothing to stop: no role has a session' : '');
     }
     case 'restart': {
-      const flags = lifeFlags(args);
-      const { workload, rest } = pick(flags.args);
+      const expect = options(args, ['--all', '--json'], ['--expect-instance']);
+      const flags = { all: expect.flag.has('--all'), json: expect.flag.has('--json') };
+      const { workload, rest } = pick(expect.rest);
       if (rest.length === 0 && !flags.all) throw new UsageError('restart needs at least one role, or --all');
       const roles = flags.all ? await teamRoles('restart', workload, rest) : findRoles(workload, rest);
-      return life(restart, workload, roles, flags.json, flags.all ? 'nothing to restart: no role has a session' : '');
+      const expectInstance = expect.value.get('--expect-instance');
+      if (expectInstance !== undefined && roles.length !== 1) throw new UsageError('--expect-instance goes with exactly one role');
+      await fenceFirst(workload);
+      return life((w, r) => restart(w, r, { expectInstance }), workload, roles, flags.json, flags.all ? 'nothing to restart: no role has a session' : '');
     }
     case 'logs': {
       const { workload, rest } = pick(args);
@@ -361,10 +482,11 @@ async function main(argv: string[]): Promise<number> {
       return res.status ?? 1;
     }
     case 'status':
-      return status(pick(args).workload);
+      return status(pick(args.filter((a) => a !== '--json')).workload, args.includes('--json'));
     case 'check': {
       const { workload } = pick(args);
-      console.log(`ok: ${workload.file}\n  name ${workload.name}, root ${workload.root}${workload.activityHooks ? ', activity hooks on' : ''}${workload.outputLog ? `, output log on (at most ${workload.outputLog.maxKb} kB per role)` : ''}`);
+      console.log(`ok: ${workload.file}\n  name ${workload.name}, root ${workload.root}${workload.activityHooks ? ', activity hooks on' : ''}${workload.board?.fenced ? ', fenced board' : ''}${workload.outputLog ? `, output log on (at most ${workload.outputLog.maxKb} kB per role)` : ''}`);
+      if (workload.board?.fenced && !hasWatcher(workload)) console.log('  note: no role runs `wrk reconcile --watch` (add: - { id: recon, kind: shell, command: "exec wrk reconcile --watch" })');
       for (const r of workload.roles) {
         console.log(`  ${r.id.padEnd(18)} ${r.kind.padEnd(6)} ${r.kind === 'claude' ? `--name ${r.name} [${r.tools.join(' ')}]` : r.command ?? '(login shell)'}${r.defaultUp ? '' : '  (not in the default set)'}`);
       }
@@ -390,20 +512,139 @@ async function main(argv: string[]): Promise<number> {
         for (const e of errors) console.error(`wrk task: ${e}`);
         return 2;
       }
-      appendRow(board.file, row);
+      // A ledger that is not fenced yet takes plain rows, also when the file asks for a fenced
+      // board: they are its baseline once `wrk up` or `wrk board init` fences it.
+      if (board.fenced && readBoard(board.file).fenced) {
+        await taskOp(workload, row, whoAmI(workload));
+        return 0;
+      }
+      // Under the board's lock, so that the check and the append are one step.
+      await withLock(boardLock(board.file), () => {
+        if (readBoard(board.file).fenced) throw new Refusal('this ledger is fenced, and the workload file does not say `board.fenced: true`', 'add it to the workload file; a plain row would be ignored');
+        appendRow(board.file, row);
+      });
       return 0;
     }
     case 'next': {
       const { workload, rest } = pickBoard(args);
       const board = needBoard(workload);
-      const row = nextTask(foldFile(board.file).rows, board.frontField, rest[0] ?? '');
+      const row = nextTask(readBoard(board.file).rows, board.frontField, rest[0] ?? '');
       if (row) console.log([row.id, row[board.frontField] ?? '-', row.title ?? ''].join('\t'));
       return 0;
     }
     case 'fold': {
       const { workload } = pickBoard(args);
-      console.log(JSON.stringify(foldFile(needBoard(workload).file).rows, null, 2));
+      console.log(JSON.stringify(readBoard(needBoard(workload).file).rows, null, 2));
       return 0;
+    }
+    case 'board': {
+      const { workload, rest } = pickBoard(args);
+      if (rest.length !== 1 || rest[0] !== 'init') throw new UsageError('usage: wrk board init');
+      const res = await initBoard(needFenced(workload));
+      console.log(res === 'already' ? `board ${workload.board!.rel}: fenced already` : `board ${workload.board!.rel}: fenced. Restart roles that were up, so that their prompts match: wrk restart ${workload.name} --all`);
+      return 0;
+    }
+    case 'claim': {
+      const picked = pickBoard(args);
+      const o = options(picked.rest, ['--next', '--json'], ['--for', '--why']);
+      const next = o.flag.has('--next');
+      const target = o.value.get('--for');
+      if (target === undefined || (next ? o.rest.length > 1 : o.rest.length !== 1)) throw new UsageError('usage: wrk claim TASK --for ROLE [--why TEXT]   or   wrk claim --next [FRONT] --for ROLE');
+      const workload = picked.workload;
+      // `--for other-workload:role` names a role of another workload on the same board.
+      const at = target.indexOf(':');
+      const ownerWorkload = at > 0 ? named(target.slice(0, at), localFile()) : workload;
+      if (!ownerWorkload) throw new UsageError(`no workload "${target.slice(0, at)}" (--for takes ROLE or WORKLOAD:ROLE)`);
+      const done = await claim(workload, {
+        ...(next ? (o.rest[0] !== undefined ? { front: o.rest[0] } : {}) : { task: o.rest[0] }),
+        ownerWorkload, ownerRef: at > 0 ? target.slice(at + 1) : target, ...(o.value.has('--why') ? { why: o.value.get('--why') } : {}),
+      }, whoAmI(workload));
+      const task = done.fold.rows.find((r) => r.id === done.row.id)!;
+      if (o.flag.has('--json')) {
+        console.log(JSON.stringify({ task: task.id, attempt: task.attempt, owner: task.owner, changed: done.kind === 'applied', dispatch: dispatchLine(task) }));
+        return 0;
+      }
+      said(done, `claimed ${task.id} attempt ${String(task.attempt)} for ${String(task.owner)}`);
+      console.log(`send: ${dispatchLine(task)}`);
+      await note(workload);
+      return 0;
+    }
+    case 'complete': case 'fail': {
+      const picked = pickBoard(args);
+      const o = options(picked.rest, [], ['--attempt', '--result', '--error', '--detail']);
+      if (o.rest.length !== 1) throw new UsageError(cmd === 'complete' ? 'usage: wrk complete TASK --attempt N [--result PATH]' : 'usage: wrk fail TASK --attempt N --error TYPE [--detail TEXT]');
+      const who = whoAmI(picked.workload);
+      const attempt = attemptArg(o.value.get('--attempt'));
+      if (cmd === 'fail' && !o.value.has('--error')) throw new UsageError('wrk fail needs --error TYPE (a short word: blocked, missing_input, …)');
+      const done = cmd === 'complete'
+        ? await complete(picked.workload, o.rest[0], attempt, o.value.get('--result'), who)
+        : await fail(picked.workload, o.rest[0], attempt, o.value.get('--error')!, o.value.get('--detail'), who);
+      const task = done.fold.rows.find((r) => r.id === done.row.id)!;
+      said(done, `recorded: ${task.id} attempt ${String(attempt)} is ${String(task.status)}${task.result ? ` @ ${String(task.result)}` : ''}`);
+      return 0;
+    }
+    case 'release': case 'cancel': case 'reopen': {
+      const picked = pickBoard(args);
+      const o = options(picked.rest, [], ['--attempt', '--why']);
+      if (o.rest.length !== 1) throw new UsageError(`usage: wrk ${cmd} TASK --why TEXT [--attempt N]`);
+      const done = await decide(picked.workload, cmd, o.rest[0], attemptArg(o.value.get('--attempt')), o.value.get('--why') ?? '', whoAmI(picked.workload));
+      const task = done.fold.rows.find((r) => r.id === done.row.id)!;
+      said(done, `${task.id} is ${String(task.status)}`);
+      return 0;
+    }
+    case 'events': {
+      const picked = pickBoard(args);
+      // `--ack` takes every id that follows it, up to the next option.
+      const ack: string[] = [];
+      const rest: string[] = [];
+      let acking = false;
+      for (const arg of picked.rest) {
+        if (arg === '--ack') acking = true;
+        else if (arg.startsWith('--')) { acking = false; rest.push(arg); }
+        else if (acking) ack.push(arg);
+        else rest.push(arg);
+      }
+      const o = options(rest, ['--all', '--unread', '--operator'], []);
+      if (o.rest.length > 0) throw new UsageError('usage: wrk events [--all] [--ack ID …]');
+      if (picked.rest.includes('--ack') && ack.length === 0) throw new UsageError('--ack needs at least one event id');
+      needBoard(picked.workload);
+      // `--operator`: a person's view from inside a role's pane.
+      const who = o.flag.has('--operator') ? whoAmI(picked.workload, {}) : whoAmI(picked.workload);
+      const { lines, left } = await showEvents(picked.workload, who, { all: o.flag.has('--all'), ack });
+      if (ack.length > 0) console.log(`acknowledged: ${ack.join(' ')}`);
+      if (lines.length === 0) console.log(o.flag.has('--all') ? 'no events' : 'no unread events');
+      for (const line of lines) console.log(line);
+      if (left > 0 && who.actor === 'role' && !o.flag.has('--all')) console.log(`${left} of them stay until you have acted and acknowledge: wrk events --ack <id>`);
+      return 0;
+    }
+    case 'reconcile': {
+      const o = options(args, ['--watch'], ['--interval', '--after']);
+      const { workload, rest } = pick(o.rest);
+      if (rest.length > 0) throw new UsageError('usage: wrk reconcile [workload] [--watch] [--interval SECONDS]');
+      const seconds = (name: string, fallback: number): number => {
+        const text = o.value.get(name);
+        if (text === undefined) return fallback;
+        if (!/^\d+(\.\d+)?$/.test(text)) throw new UsageError(`${name} takes a number of seconds`);
+        return Number(text);
+      };
+      const wait = (s: number): Promise<void> => new Promise((r) => setTimeout(r, s * 1000));
+      await wait(seconds('--after', 0));
+      if (!o.flag.has('--watch')) {
+        const line = reconcileLine(workload.name, await reconcile(workload));
+        console.log(line || `reconcile ${workload.name}: ${workload.board?.fenced ? 'nothing to do' : 'the board is not fenced'}`);
+        return 0;
+      }
+      const every = Math.max(1, seconds('--interval', 60));
+      console.log(`reconcile ${workload.name}: watching, one pass every ${every} s (Ctrl-C ends it)`);
+      for (;;) {
+        try { // a pass that fails (a workload file being edited, a busy lock) is tried again at the next turn
+          const line = reconcileLine(workload.name, await reconcile(loadWorkload(workload.file)));
+          if (line) console.log(`${new Date().toISOString().slice(11, 19)} ${line}`);
+        } catch (err) {
+          console.log(`${new Date().toISOString().slice(11, 19)} reconcile ${workload.name}: pass failed (${(err as Error).message})`);
+        }
+        await wait(every);
+      }
     }
     case 'add': {
       if (args.length !== 1) throw new UsageError('usage: wrk add WORKLOAD_FILE');
@@ -459,7 +700,11 @@ async function main(argv: string[]): Promise<number> {
 main(process.argv.slice(2)).then(
   (code) => process.exit(code),
   (err: unknown) => {
-    const known = err instanceof UsageError || err instanceof SpecError || err instanceof SkillError || (err instanceof Error && /is not a role of/.test(err.message));
+    if (err instanceof Refusal) {
+      console.error(`wrk: refused: ${err.message}${err.next ? `\n  next: ${err.next}` : ''}`);
+      process.exit(REFUSED);
+    }
+    const known = err instanceof UsageError || err instanceof SpecError || err instanceof SkillError || err instanceof LockError || (err instanceof Error && /is not a role of/.test(err.message));
     console.error(`wrk: ${known ? (err as Error).message : (err as Error).stack ?? err}`);
     process.exit(known ? 2 : 1);
   },

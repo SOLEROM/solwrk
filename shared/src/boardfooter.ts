@@ -27,13 +27,20 @@ export function skippedLines(skipped: number[], malformed: number): string {
 }
 
 /** The parts of the footer, in order; the frontend joins them with " · ". */
-export function boardFooter(board: Pick<BoardView, 'rel' | 'rows' | 'malformed' | 'lines' | 'skipped' | 'mtime'>, now = Date.now()): FooterPart[] {
+export function boardFooter(board: Pick<BoardView, 'rel' | 'rows' | 'malformed' | 'lines' | 'skipped' | 'mtime'> & Partial<Pick<BoardView, 'fenced' | 'ignored' | 'ignoredCount' | 'unreadEvents'>>, now = Date.now()): FooterPart[] {
   const parts: FooterPart[] = [{ text: board.rel, warn: false }];
   if (board.mtime === null) return [...parts, { text: 'no ledger file yet', warn: false }];
   parts.push({ text: `${count(board.lines, 'row')} folded to ${count(board.rows.length, 'task')}`, warn: false });
   if (board.malformed > 0) {
     parts.push({ text: `${count(board.malformed, 'malformed row')} skipped${skippedLines(board.skipped, board.malformed)}`, warn: true });
   }
+  // A fenced ledger: rows that were not legal changed nothing, and events wait to be read.
+  if (board.fenced) parts.push({ text: 'fenced', warn: false });
+  if (board.ignoredCount) {
+    const lines = (board.ignored ?? []).map((r) => r.line);
+    parts.push({ text: `${count(board.ignoredCount, 'row')} ignored${skippedLines(lines.slice(-SKIPPED_SHOWN), board.ignoredCount)}`, warn: true });
+  }
+  if (board.unreadEvents) parts.push({ text: `${count(board.unreadEvents, 'unread event')} (wrk events)`, warn: true });
   parts.push({ text: `updated ${changedAt(board.mtime, now)}`, warn: false });
   return parts;
 }

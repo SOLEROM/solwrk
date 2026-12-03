@@ -384,7 +384,7 @@ operator asks you to append a row, do not: see "The one rule about writing".
    anything differs, skip that row and say what changed: the team got there first.
 4. **Append.** Run the commands one by one, each as its own call. After each, look at
    what it printed. Exit status 0 with no output is a written row. `status "…" is not
-   one of` means nothing was written: show it and go on. `could not lock` means another
+   one of` means nothing was written: show it and go on. `cannot lock` means another
    writer holds the ledger: wait a moment and try that row once more; if it fails again,
    stop and show the message. Do not remove the lock file.
 5. **Show.** Run `wrk status <file>` and show it. Run `wrk fold --workload <file>` and
@@ -409,3 +409,20 @@ End with:
 Then stay available. If the operator names more tasks to correct, each row goes through
 "Append" again: listed, a yes, read again, then appended. With `fix` off the answer stays
 the command to run.
+
+## A fenced board
+
+`wrk status` names a fenced board in its board line (`…, fenced`). There `wrk task` only
+creates a task or edits its text; a row that sets `status`, `owner` or `result` is refused
+(status 3) or, appended by hand, ignored. So on a fenced board:
+
+- a stale claim is not released with `wrk task`. `wrk reconcile <workload>` retires the
+  claim of a role that is gone; a claim whose owner is up is the manager's to take back
+  (`wrk release <id> --why …`);
+- a blocked or dropped task is opened with `wrk reopen <id> --why …`, a task is dropped
+  with `wrk cancel <id> --why …`;
+- rows reported as *ignored* are findings: name the line and the reason, and say which
+  prompt or person still writes plain rows.
+
+Your tool patterns allow `wrk task --workload *` only. For a fenced board, report and give
+these commands for the operator to run; do not append rows.

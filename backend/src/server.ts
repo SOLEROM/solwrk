@@ -145,7 +145,7 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
   // ---- API ----------------------------------------------------------------------------
   app.get('/api/session', async () => ok(true));
   app.get('/api/health', async () => ok({ terminals: broker.count, maxBuffered: broker.maxBuffered, rss: process.memoryUsage().rss }));
-  app.get('/api/workloads', async () => ok(await registry.refresh()));
+  app.get('/api/workloads', async () => ok(await registry.refreshNow()));
 
   const workloadOr404 = (id: string): NonNullable<ReturnType<Registry['workload']>> => {
     const workload = registry.workload(id);
@@ -376,7 +376,11 @@ export async function createCockpit(options: ServerOptions): Promise<Cockpit> {
       }
       eventClients.add(ws);
       ws.on('close', () => eventClients.delete(ws));
-      ws.send(JSON.stringify({ t: 'snapshot', data: registry.snapshot() } satisfies ServerEvent));
+      // The picture of this moment, not the one of the last poll: a page opened right after a
+      // `wrk up` would else lay out, and offer layouts for, a team that is only half there.
+      void registry.refreshNow().then((data) => {
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ t: 'snapshot', data } satisfies ServerEvent));
+      });
     });
   });
 

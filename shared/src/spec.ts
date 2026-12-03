@@ -49,6 +49,12 @@ export interface BoardSpec {
   statusEnum: string[];
   frontField: string;
   columns: string[];
+  /**
+   * `board.fenced: true`: tasks change state only through checked operations (`wrk claim`,
+   * `wrk complete`, …), see shared/src/boardops.ts. It is what the file asks for; a ledger
+   * is fenced from its `init` row on (`wrk board init`, or the first `wrk up`).
+   */
+  fenced: boolean;
 }
 
 export interface Workload {
@@ -81,7 +87,9 @@ export class SpecError extends Error {}
 const TOP_KEYS = ['name', 'base', 'root', 'name_prefix', 'activity_hooks', 'output_log', 'output_log_max_kb', 'claude_command', 'defaults', 'board', 'state', 'roles', 'presets'];
 const CLAUDE_COMMAND = /^[A-Za-z0-9./][A-Za-z0-9._/+-]{0,127}$/;
 const DEFAULT_KEYS = ['kind', 'permission_mode', 'tools', 'disallowed_tools', 'model_source', 'model'];
-const BOARD_KEYS = ['file', 'fields', 'status_enum', 'front_field', 'columns'];
+const BOARD_KEYS = ['file', 'fields', 'status_enum', 'front_field', 'columns', 'fenced'];
+/** Fields a fenced board has besides the declared ones: the operations set them, or read them as the retry policy. */
+export const FENCED_FIELDS = ['attempt', 'instance', 'claimed_by', 'claimed_ts', 'error', 'idempotent', 'max_attempts'];
 const ROLE_KEYS = [
   'id', 'kind', 'prompt', 'boot', 'tools', 'disallowed_tools', 'permission_mode', 'model', 'command', 'claude_command', 'pin',
   'title_side', 'title_color', 'border_color', 'border_width', 'bgcolor',
@@ -101,7 +109,8 @@ const DEFAULT_TOOLS = ['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob'];
  * that no pane, board row or activity mark shows. The roles are the team.
  */
 export const DEFAULT_DISALLOWED_TOOLS = ['Agent'];
-const TOOL = /^[A-Za-z][A-Za-z0-9_]*(\([^)]*\))?$/;
+/** A tool name, with an optional rule in brackets. A `*` in the name is Claude's own pattern: `mcp__*` is every MCP tool. */
+const TOOL = /^[A-Za-z][A-Za-z0-9_*]*(\([^)]*\))?$/;
 /** A color of a role's panel: `#rgb` or `#rrggbb`. It goes into the page's styles, so nothing else passes. */
 export const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const MODE = /^[A-Za-z][A-Za-z0-9_-]*$/;
@@ -256,11 +265,19 @@ export function parseWorkload(text: string, file: string): Workload {
     for (const need of ['open', 'done']) {
       if (!statusEnum.includes(need)) c.fail(['board', 'status_enum'], `must include "${need}" (used by \`wrk next\`)`);
     }
+    const fenced = c.bool(['board', 'fenced'], b.fenced, false);
+    if (fenced) {
+      for (const need of DEFAULT_STATUS) {
+        if (!statusEnum.includes(need)) c.fail(['board', 'status_enum'], `must include "${need}" on a fenced board`);
+      }
+      if (!activityHooks) c.fail(['board', 'fenced'], 'needs `activity_hooks: true`: a fenced board is recovered from what the roles\' hooks report');
+    }
     board = {
       file: boardAbs,
       rel,
-      fields,
+      fields: fenced ? [...fields, ...FENCED_FIELDS.filter((f) => !fields.includes(f))] : fields,
       statusEnum,
+      fenced,
       frontField: c.str(['board', 'front_field'], b.front_field, 'target'),
       columns: c.list(['board', 'columns'], b.columns, DEFAULT_COLUMNS),
     };
@@ -402,7 +419,9 @@ function readRef(workload: Workload, ref: string, sub: string, ext: string, inli
     const id = ref.slice('builtin:'.length);
     const file = join(roleLibraryDir(), sub, `${id}${ext}`);
     if (!isId(id) || !existsSync(file)) throw new Error(`"${ref}" is not in the role library`);
-    return readFileSync(file, 'utf8');
+    // A fenced board has its own wording of a library text where the commands differ.
+    const fenced = join(roleLibraryDir(), sub, `${id}.fenced${ext}`);
+    return readFileSync(workload.board?.fenced && existsSync(fenced) ? fenced : file, 'utf8');
   }
   const looksLikePath = !/\s/.test(ref);
   if (looksLikePath) {
