@@ -4,6 +4,8 @@
 
 - Node 20 or newer (22 is recommended) and npm.
 - tmux 3.2 or newer.
+- `flock`, which is part of util-linux and present on nearly every Linux. The board and
+  the start and stop of roles lock with it.
 - The `claude` command, for Claude roles. Shell roles work without it.
 
 ## Install
@@ -23,11 +25,13 @@ The folder is self-contained. To use it on another machine, copy it there withou
 ## Run the demo team
 
 The demo is the smallest team: one manager, one worker and one plain shell. Its three
-tasks only read small sample files, so a full run is cheap and harmless.
+tasks only read small sample files, so a full run is cheap and harmless. Its board is
+[fenced](guide/board.md#a-fenced-board), so a fourth pane, `recon`, runs
+`wrk reconcile --watch`: no Claude, only the recovery pass of the board once a minute.
 
 ```
 wrk check workloads/demo/workload.yaml    # validate the file and print what it expands to
-wrk up    workloads/demo/workload.yaml    # start the team (two real Claude sessions and a shell)
+wrk up    workloads/demo/workload.yaml    # start the team (two real Claude sessions and two shells)
 ./run.sh                                  # start the cockpit and print the sign-in link
 ```
 

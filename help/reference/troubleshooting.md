@@ -31,6 +31,13 @@
 | `wrk status` says rows were *ignored* | A row in the ledger was not a legal operation: written by hand, by a prompt that still uses `wrk task <id> status=…`, or for an attempt that is no longer current. It changed nothing. The line gives the row and the reason. |
 | `wrk up` says `refused: … is claimed, and a legacy claim does not say which session holds it` | The workload file asks for a fenced board and the ledger has a claimed task from before. Settle it with a plain row, which the ledger still takes until it is fenced (`wrk task <id> status=open`, or `status=done result=<path>`), then `wrk board init` or `wrk up`. |
 | `tmux did not answer …; nothing was changed` | tmux gave an error or no answer in 15 seconds. solWrk then starts, stops and retires nothing. Run the command again; `tmux -L solwrk list-sessions` shows what tmux says. |
+| `wrk claim` says `refused: … is not up` | A task is given only to a role that runs now. Start it with the command in the `next:` line. |
+| `wrk claim` says `… was started by an older wrk and has no instance id` | The role was started by a `wrk` from before role instances existed, and still runs. `wrk restart <workload> <role>` once. |
+| `wrk complete` says `this pane has no WRK_INSTANCE`, or `is the owner's command and is run in the owner's pane` | `complete` and `fail` are run by the Claude role that owns the task, in its own pane. A person gives a claim back with `wrk release <id> --why …`. |
+| `[wrk] N unread events — run: wrk events` keeps being typed into an agent's pane | The agent has events it did not acknowledge. In its pane, `wrk events` lists them; the agent runs `wrk events --ack <id>` after it acted. From a shell you can acknowledge for it: `wrk events --workload <name>` and `wrk events --workload <name> --ack <id>`. |
+| A worker died and its task stays `claimed` | No pass of `wrk reconcile` ran. Run `wrk reconcile <workload>`, and give the workload a shell role with `command: "exec wrk reconcile --watch"`. |
+| A manager got no hint about an event | Hints are typed by `wrk reconcile`. Without the `recon` role they come only with `wrk up`, `restart` and `down`. A hint is typed only into a Claude role that is up. |
+| `wrk task` says `this ledger is fenced, and the workload file does not say board.fenced: true` | The ledger has an `init` row and the workload file was changed back, or another workload shares the ledger. Add `fenced: true` (and `activity_hooks: true`) to the file. |
 | `cannot lock: the flock command (util-linux) is not on PATH` | The board and lifecycle commands lock with `flock`. Install util-linux. |
 | `refused — a workload named "…" already runs from …` | Two workload files have the same `name:`. Give one another name. |
 | Two agents with the same name | Two workloads have a role with the same id. Set `name_prefix` in one of them. Until then a message to that name is not delivered: `SendMessage` answers that two agents have the name. `wrk` refuses the second one (next row). Agent names are also shared with Claude sessions that solWrk did not start; `wrk` cannot see those. |
@@ -43,7 +50,7 @@
 | The start of an output log is missing | The log is capped by `output_log_max_kb` and keeps the newest output. The panel also shows only the newest 1 MB until you choose **Show more**. |
 | The last lines before a stop are missing in an output log | After a lot of output the log is behind the terminal for a moment, and what tmux has not handed to the log yet is dropped when the session ends (**Stop role…**, `wrk down`). A role that ends by itself, and a restart, lose nothing. |
 | In an output log written before 2026-11-27, a restart is drawn over the screen before it | The start line of those logs moved the cursor to the top when the log is replayed. New start lines do not. Read the old log with `less -R` on the file (`wrk logs` shows where it is), or delete it. |
-| The manager waits for a worker that will never reply | An API error stopped the worker: its turn ended, or its session is paused at the dialog "Session paused". With `activity_hooks: true` the runner types a `[wrk failure] …` line into the manager's terminal and the cockpit marks the worker `API error`; see [When an agent stops on an API error](workload-file.md#when-an-agent-stops-on-an-api-error). Without the hooks nothing tells the manager: turn them on and restart the roles. A paused worker stays at its dialog until you answer it or it is restarted (`wrk restart <role>`). |
+| The manager waits for a worker that will never reply | An API error stopped the worker: its turn ended, or its session is paused at the dialog "Session paused". With `activity_hooks: true` the runner types a `[wrk failure] …` line into the manager's terminal (on a fenced board: writes a `role_failed` event and types the hint `[wrk] N unread events`) and the cockpit marks the worker `API error`; see [When an agent stops on an API error](workload-file.md#when-an-agent-stops-on-an-api-error). Without the hooks nothing tells the manager: turn them on and restart the roles. A paused worker stays at its dialog until you answer it or it is restarted (`wrk restart <role>`). |
 | A prompt change has no effect | A prompt is read when the role starts. Restart the role. |
 | An agent lost its context | `restart` starts a new Claude session. Keep what must last in files. |
 | A terminal has the wrong size | Another client is attached to the same role. The size follows the client used last; click into the panel. |
@@ -58,7 +65,7 @@
 
 | What you see | Cause and what to do |
 |--------------|----------------------|
-| `N malformed rows skipped` | Some lines of the ledger are not valid JSON. They are ignored. Do not write to the file by hand; use `wrk task`. |
+| `N malformed rows skipped` | Some lines of the ledger are not valid JSON. They are ignored. Do not write to the file by hand; use `wrk task`. A line that a writer left cut off when it died is counted here too; the row after it is not harmed. |
 | `status "…" is not one of: …` | The status is not in `status_enum` of the workload file. |
 | `cannot lock …: another writer held it for 30 s` | Another `wrk` command held the board's lock that long. Run the command again. The lock is a kernel lock on a file under `<state dir>/locks/`: it ends with its holder, so there is nothing to remove, and the file itself stays. |
 | `wrk next` prints nothing | No task is open with all its dependencies done, or none for that front. |
@@ -68,6 +75,9 @@
 ```
 wrk ls                              # known workloads and how many roles are up
 wrk status <workload>               # the board and every role
+wrk status <workload> --json        # the same for a program, with instances and events
+wrk events --workload <workload> --all   # every event of a fenced board, read or not
+wrk reconcile <workload>            # one recovery pass now; prints what it did
 tmux -L solwrk list-sessions        # the raw tmux sessions
 systemctl --user status solwrk      # the service
 journalctl --user -u solwrk -n 50 --no-pager

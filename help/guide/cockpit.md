@@ -491,7 +491,7 @@ a click on the percentage puts it back to 100%.
 |---|---|
 | solid blue | **message**: the prompt of one agent shows a `SendMessage` to the other |
 | thin grey-blue | **knows of**: the prompt names the other agent, but shows no message to it |
-| dashed yellow | **board**: the role appends rows with `wrk task`, or reads them with `wrk status` or `wrk next` |
+| dashed yellow | **board**: the role appends rows with `wrk task` or a command of a fenced board (`wrk claim`, `complete`, `fail`, `release`, `cancel`, `reopen`), or reads them with `wrk status` or `wrk next` |
 | dashed purple | **files**: the prompt points the role at that state folder. The arrow points only to the role if the role has no tool that writes |
 | dotted | **you type**: the roles you talk to in their panels (the pinned roles, the manager, the library roles `mgr` and `ask`, any agent no peer messages) and the shells |
 | thick, moving | **in use now**: see below |
@@ -502,7 +502,8 @@ when it last changed. The diagram updates when a role starts or stops and when t
 or a folder changes.
 
 solWrk does not carry the agents' messages. They go through Claude's own `SendMessage`,
-so the diagram cannot show a single message. Two things are drawn as **in use now**:
+so the diagram cannot show a single message. What solWrk does keep, on a fenced board, are
+the events a role must hear about; see [How the team talks](ipc.md). Two things are drawn as **in use now**:
 
 - a message line between the role that keeps the board and a role that owns a `claimed`
   task: that dispatch is in hand;

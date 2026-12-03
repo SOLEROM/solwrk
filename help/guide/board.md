@@ -23,7 +23,9 @@ are merged in order, and a later line wins. The three lines above fold to one ta
 - A line that is not valid JSON, or has no `id`, is skipped and counted. `wrk status`
   shows how many were skipped; the cockpit also shows which lines. An empty line is not
   a row and is not counted.
-- Several writers are safe: each line is appended whole, under a lock.
+- Several writers are safe: each line is appended whole, under the board's lock. The lock
+  is a kernel lock on a file in solWrk's state folder, not a file beside the ledger; see
+  [How the team talks](ipc.md#the-lock).
 
 ## Commands
 
@@ -111,6 +113,14 @@ What the board holds to:
   the board panel report it as *ignored* with its line and the reason. That holds for a
   row appended by hand too.
 
+`wrk claim` also checks what only the running team knows: the role must be up, and a task
+that has a front goes only to a role of that front. `--for` takes a role id or an agent
+name; `--for WORKLOAD:ROLE` names a role of another workload on the same board.
+`wrk claim … --json` prints `{task, attempt, owner, changed, dispatch}` for a program.
+
+The same command a second time changes nothing and prints `no change: …`, so a command
+may be run again when its answer was lost.
+
 A refused command ends with status 3 and says what to do next:
 
 ```
@@ -127,8 +137,9 @@ interruption (see below); otherwise it becomes `blocked` and waits for a decisio
 What a role must hear about is kept until it says it has heard: a completion, a failure, a
 worker that went away. `wrk events` shows the unread events of whoever asks;
 `wrk events --ack ID …` acknowledges them; `wrk status` shows a role its events too.
-Outside a role's pane `wrk events` shows every unread event of the board. Events survive a
-restart of the role they are for.
+Outside a role's pane `wrk events` shows every unread event of the board. `wrk events --all`
+lists the read ones too, each with its reader. Events survive a restart of the role they
+are for. They are kept outside the project, in solWrk's state folder.
 
 | Event | Meaning | Read by |
 |-------|---------|---------|
@@ -146,6 +157,9 @@ hint that events wait. It is typed at once for events no peer reports (a failed 
 role, an interruption), and otherwise only when an event stays unread: a worker's own
 reply is the normal wake-up. The hint is repeated with growing pauses until the events are
 read.
+
+Who gets which event, the timing of the hint and the files behind all this are described
+in [How the team talks](ipc.md).
 
 ### Recovery
 
@@ -169,6 +183,10 @@ ends. Give a fenced workload a pane that repeats it once a minute:
 `wrk restart` and `wrk down` retire the claims of the roles they touch before they stop
 them. When tmux does not answer, nothing is retired, started or stopped: an unknown state
 is never taken for "nothing runs".
+
+`wrk restart ROLE --expect-instance ID` restarts the role only if it still runs as that
+instance (`wrk status --json` shows the instances). Use it when you act on an event that
+names an instance.
 
 ## In the cockpit
 
@@ -229,3 +247,5 @@ ops/board/queue.jsonl · 23 rows folded to 6 tasks · 1 malformed row skipped (l
 - A workload whose ledger was never written shows `no ledger file yet`.
 
 The board settings are described in [The workload file](../reference/workload-file.md).
+How the board, the events and the agents' messages work together is in
+[How the team talks](ipc.md).

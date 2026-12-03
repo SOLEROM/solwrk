@@ -57,7 +57,17 @@ A terminal in a browser is shell access as your user. The cockpit is built aroun
 - **Activity hooks record no content.** With `activity_hooks: true` a role writes a time
   and one word per event (`prompt`, `tool`, `ask`, `stop`, …) to a file under
   `~/.local/state/solwrk/activity/`, readable by your user only. No prompt, tool call or
-  terminal text is written, and the cockpit only reads these files.
+  terminal text is written, and the cockpit only reads these files. A line also holds the
+  role instance (a random id), and a `fail` line the type and the first words of an API
+  error.
+- **Board events hold task data, outside the project.** A fenced board keeps its events in
+  `~/.local/state/solwrk/events/`, in a folder only your user can open. An event names a
+  task id, the roles, a result path, and the text given to `wrk fail --detail` or the
+  first words of an API error. Nothing of a prompt or of the terminal is in it.
+- **The ledger says who wrote a row, and does not prove it.** A row of a fenced board
+  carries the role and instance from the pane's environment. That stops mistakes (an old
+  session, a second claim), not a process of your own user that sets `WRK_ROLE` and
+  `WRK_INSTANCE` itself, or appends to the file: every role runs as you.
 - **The output log is off by default, and it records content.** With `output_log: true` in
   a workload file, everything the roles of that workload print is written to
   `~/.local/state/solwrk/logs/<workload>/<role>.log` (and `<role>.log.1`). That is the whole

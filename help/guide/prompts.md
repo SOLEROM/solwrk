@@ -40,6 +40,14 @@ Four roles ship in `runner/roles/`. Each has a prompt and a boot turn.
 The built-in prompts use `{{findings}}` and `{{reports}}`. A workload that uses them
 must declare the `state` keys `findings` and `reports`.
 
+`mgr` and `worker` have a second wording for a [fenced board](board.md#a-fenced-board):
+`mgr.fenced.md`, `worker.fenced.md` and `boot/mgr.fenced.txt`. A workload with
+`board.fenced: true` gets these under the same names `builtin:mgr` and `builtin:worker`.
+They use `wrk claim`, `wrk complete` and `wrk events` where the plain ones use
+`wrk task <id> status=…`. A prompt of your own for a fenced board must do the same: copy
+the paragraphs "THE BOARD" and "EVENTS" from `runner/roles/mgr.fenced.md`, and steps 5
+and 6 with the paragraph on a refused command from `runner/roles/worker.fenced.md`.
+
 ## Template variables
 
 Prompts and boot turns are templates. `{{name}}` is replaced when the role starts.
@@ -67,7 +75,8 @@ the variable, so a prompt never reaches an agent half filled.
 - `wrk check` renders every prompt and boot turn, so a missing file or a wrong variable
   is found before anything starts.
 - A prompt can be long. It does not pass through the tmux command line.
-- Agents can run `wrk` themselves: `wrk status`, `wrk next`, `wrk task …`. That is how
-  the built-in roles read and update the board.
+- Agents can run `wrk` themselves: `wrk status`, `wrk next`, `wrk task …`, and on a fenced
+  board `wrk claim`, `wrk complete`, `wrk fail` and `wrk events`. That is how the built-in
+  roles read and update the board.
 
-Next: [The task board](board.md).
+Next: [The task board](board.md) and [How the team talks](ipc.md).

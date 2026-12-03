@@ -151,8 +151,11 @@ permission mode stay as they are. Each hook runs `runner/activity-hook.sh`, whic
 one line to `~/.local/state/solwrk/activity/<workload>/<role>.jsonl`:
 
 ```
-{"ts":1795700725,"e":"prompt"}
+{"ts":1795700725,"e":"prompt","i":"0b6f0c1e-…"}
 ```
+
+`i` is the role instance (`WRK_INSTANCE`): it says which start of the role the line is
+from. A fenced board reads it to tell whether the owner of a claim has started to work.
 
 | Word | Written when (Claude hook) | The cockpit shows |
 |------|----------------------------|-------------------|
@@ -162,7 +165,7 @@ one line to `~/.local/state/solwrk/activity/<workload>/<role>.jsonl`:
 | `ask` | Claude shows a permission, a plan approval or a question (`PermissionRequest`, `Elicitation`) | `needs you` |
 | `stop` | the turn ends (`Stop`, `StopFailure`) | `idle` |
 | `idle` | Claude has waited for input for a while (`Notification`, kind `idle_prompt`) | `idle` |
-| `end` | the session ends (`SessionEnd`) | the output-based word |
+| `end` | the session ends (`SessionEnd`). On a fenced board the runner then runs one `wrk reconcile` pass two seconds later, so a task the role held does not wait for a reply that never comes. | the output-based word |
 | `fail` | an API error ended the turn or paused the session (see "When an agent stops on an API error") | `API error`, with the error and whether the manager was told |
 
 The hooks cannot change what an agent does. The script does not read the prompt or the
@@ -197,9 +200,17 @@ Both run `wrk role-failed`, which does two things:
    [wrk failure] agent demo-worker (role worker) stopped on an API error: session_paused — "Fable 5.2's safeguards flagged this message. …". Its session is paused at a dialog and it will not reply. Decide: `wrk restart worker` and send it a task (a changed one, if the task was the cause), or skip the task and record why.
    ```
 
+On a [fenced board](../guide/board.md#a-fenced-board) step 2 is different. The failure is
+written as a `role_failed` event for the manager, which is kept until the manager
+acknowledges it, also across the manager's own restart. The line typed into the manager's
+terminal is then only the hint `[wrk] N unread events — run: wrk events`; the manager
+reads the error with `wrk events`. With no `mgr` role, or when the manager itself failed,
+the event is for you: `wrk events` in a shell and the board panel show it.
+
 Then it appends the `fail` line once more, with `told`: whether the line reached the
 manager. When it did not (the manager is not running, the workload has no `mgr`, or the
-manager itself failed), the role's tooltip says that no manager was told. The badge stays
+manager itself failed), the role's tooltip says that no manager was told. On a fenced board the event waits all
+the same and is offered when the manager is up again. The badge stays
 `API error`: the role shows no dialog, so there is nothing to answer. The same holds when
 that second line never comes (the command was killed): after its time limit the failure
 counts as told to nobody.
@@ -211,14 +222,18 @@ The manager decides. The built-in manager prompt (`builtin:mgr`) and the demo's 
 how: send the task again after a passing error, `wrk restart <role>` for a session that
 keeps failing or is paused, or record the task as `blocked` and go on when the request
 itself was refused. A manager prompt of your own needs the same paragraph; copy it from
-`runner/roles/mgr.md` ("WHEN A PEER FAILS").
+`runner/roles/mgr.md` ("WHEN A PEER FAILS"), or for a fenced board from
+`runner/roles/mgr.fenced.md` ("EVENTS", `role_failed`). There the manager restarts the
+role with `wrk restart <role> --expect-instance <the instance in the event>`, so that a
+late reaction cannot stop a replacement.
 
 Limits:
 
 - The report goes to the role with the id `mgr`, whoever sent the task. A workload without
   a `mgr` role, and a failure of the manager itself, are only marked in the cockpit.
 - The line is typed into the manager's terminal. If you are typing there at that moment,
-  it lands in your text.
+  it lands in your text. On a plain board the error is then lost with it; on a fenced board
+  only the hint is, and it is typed again.
 - A paused session stays at its dialog until you answer it or the role is restarted.
 - Without activity hooks nothing is caught.
 

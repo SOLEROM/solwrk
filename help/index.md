@@ -57,7 +57,9 @@ How things work:
   where in the cockpit it is wired.
 - [Workloads and roles](guide/workloads.md): how a team runs, and what start and stop do.
 - [Prompts and boot turns](guide/prompts.md): what an agent is told, and template variables.
-- [The task board](guide/board.md): the ledger, and how tasks are picked.
+- [The task board](guide/board.md): the ledger, how tasks are picked, and the fenced board.
+- [How the team talks](guide/ipc.md): messages, the ledger, events, wake hints, the lock
+  and recovery, and what happens when a part fails.
 - [Running as a service](guide/service.md): the systemd unit.
 
 Look things up:

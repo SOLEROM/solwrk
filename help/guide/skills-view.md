@@ -157,6 +157,9 @@ your yes it appends one row per task with `wrk task`; it changes no task that ex
 | Most tasks | The largest number of tasks proposed in one run, 1 to 40 (default 12). |
 | Questions | `quick`: proposes at once from the files. `standard` (the default): asks a few questions first. |
 
+On a fenced board the tasks are created the same way; a task that may be repeated after an
+interruption can carry `idempotent=true max_attempts=<n>`.
+
 A workload without a `board` gets no task: the skill shows the `board` block the workload
 file would need, and stops. A running manager is not told of new rows; tell it in its pane.
 
@@ -219,7 +222,9 @@ acceptance line, likely duplicates and malformed rows. For each finding it gives
 | Stale after (hours) | A claimed task with no new row for this long is reported as stale, 1 to 720 (default 24). |
 
 It never drops or closes a task, never chooses between duplicates and never repairs a
-malformed line.
+malformed line. On a [fenced board](board.md#a-fenced-board) it appends nothing, with the
+option on too: it reports, names the rows the board ignored, and gives the commands for
+you to run (`wrk reconcile`, `wrk release`, `wrk reopen`, `wrk cancel`).
 
 ### triage-findings
 

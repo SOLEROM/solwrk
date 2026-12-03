@@ -180,7 +180,7 @@ sign in again with the new link.
 | `SOLWRK_TMUX_SOCKET` | `solwrk` | The tmux socket name for all roles. |
 | `SOLWRK_CONFIG_DIR` | `~/.config/solwrk` | Where the local config file and the token are. |
 | `SOLWRK_GENERAL_CONFIG` | `config/solwrk.yaml` in the solWrk folder | The general config file. The tests point it at a temporary file. |
-| `SOLWRK_STATE_DIR` | `~/.local/state/solwrk` | Where the known list, the menu state and the layouts are. |
+| `SOLWRK_STATE_DIR` | `~/.local/state/solwrk` | Where the known list, the menu state, the layouts, the activity files, the output logs, the board events and the locks are. `wrk` in a pane and the cockpit must see the same folder. |
 | `SOLWRK_CLAUDE` | `claude` | The Claude command that roles and skills start. A workload may override it for its own roles with the top-level `claude_command` key (see `workload-file.md`); skills always use this env var. |
 | `SOLWRK_SKILLS_DIR` | `skills` in the solWrk folder | Where the skills are. The tests point it at a temporary folder. |
 
@@ -199,13 +199,20 @@ variables are not set.
 | `~/.local/state/solwrk/known.json` | The workload files you have started or added. |
 | `~/.local/state/solwrk/menu.json` | The workload files removed from the menu, and the workload the cockpit showed last. |
 | `~/.local/state/solwrk/layouts/` | Per workload: its workspace (`ws.<name>.json`, saved by itself) and the layouts you saved under a name (`named.<name>.json`). A `user.<name>.json` is the one saved layout of earlier versions; it is taken over as the layout `Saved layout` and then left alone. |
+| `~/.local/state/solwrk/activity/<workload>/<role>.jsonl` | With `activity_hooks: true`: one line per hook of a Claude role. Started afresh when the role starts. |
+| `~/.local/state/solwrk/logs/<workload>/<role>.log` | With `output_log: true`: what the role printed. |
+| `~/.local/state/solwrk/events/<board key>.jsonl` | For a fenced board: its events, who acknowledged them, and the wake hints sent. One file per ledger; the key is a hash of the ledger's real path. Append-only. Delete it only while no role of the board runs: unread events are then gone, and those that the ledger still asks for are written again as unread. |
+| `~/.local/state/solwrk/locks/` | The lock files: `board-<board key>.lock` per ledger and `tmux-<socket>.lock` per tmux socket. Empty files that are never removed; the lock itself is in the kernel. |
 | `~/.config/systemd/user/solwrk.service` | The service unit, if installed. |
 | the browser | The token, the width of the left menu, and whether it is collapsed. Stored for the cockpit's own address only. |
 
 The cockpit writes into the solWrk folder only when you save the general settings in the
 Config view. It writes into your project only when you save a workload file there.
-Everything else in a project is written by the roles themselves and by `wrk task` (the
-board file).
+Everything else in a project is written by the roles themselves and by the board commands
+of `wrk` (`wrk task`, and on a fenced board `wrk claim`, `complete`, `fail`, `release`,
+`cancel`, `reopen`, `reconcile` and the lifecycle commands), which append to the board
+file and to nothing else. How these files work together is in
+[How the team talks](../guide/ipc.md).
 
 ## tmux settings
 

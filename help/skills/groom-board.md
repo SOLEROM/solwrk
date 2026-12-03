@@ -13,6 +13,8 @@ Reads the board of one workload and reports what rots on it: claims held by a ro
 
 It never edits the ledger file, repairs a malformed row, drops a task or picks between duplicates. A claim whose owner is still up is released only when you name the task.
 
+On a [fenced board](../guide/board.md#a-fenced-board) it only reports, also with **Append the fixes** on: a row that sets `status` or `owner` with `wrk task` is refused there. It names the command for you to run instead: `wrk reconcile <workload>` for the claim of a role that is gone, `wrk release <id> --why …` for a claim whose owner is up, `wrk reopen <id> --why …` and `wrk cancel <id> --why …`. Rows that the board reports as *ignored* are listed as findings, with the line and the reason.
+
 ## Parameters
 
 | Parameter | Meaning |

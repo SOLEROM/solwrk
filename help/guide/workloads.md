@@ -125,6 +125,7 @@ are set:
 | `WRK_FILE` | The workload file. `wrk` inside the pane uses it, so `wrk status` needs no argument. |
 | `WRK_WORKLOAD` | The workload name. |
 | `WRK_ROLE` | The role id. |
+| `WRK_INSTANCE` | The role instance: a random id that is new on every start and restart of the role. A claim on a fenced board names it, and the activity hooks write it into each line. See [How the team talks](ipc.md#who-is-who). |
 | `WRK_FRONT` | The role's front, or empty. |
 | `WRK_BIN` | The folder that holds `wrk`. It is first on `PATH`. |
 

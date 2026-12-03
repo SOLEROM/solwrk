@@ -27,7 +27,8 @@ The design is in `plan1.md`. `reference/` holds the hand-built example this gene
 
 ## Install
 
-Needs Node 20 or newer (22 recommended), npm, and tmux 3.2 or newer. Claude roles need the
+Needs Node 20 or newer (22 recommended), npm, tmux 3.2 or newer, and `flock` (part of
+util-linux; the board and `wrk up`/`restart`/`down` lock with it). Claude roles need the
 `claude` command; shell roles do not.
 
 ```
@@ -74,6 +75,8 @@ board:                             # optional task ledger (append-only JSON Line
   status_enum: [open, claimed, blocked, done, dropped]
   front_field: target              # the field `wrk next <front>` filters on
   columns: [status, priority, target, objective, id, title]
+  fenced: false                    # true: checked task operations, events and recovery
+                                   # (needs activity_hooks: true; see help/guide/board.md)
 state:                             # read-only folders the cockpit may show
   findings: ops/findings
   reports: ops/reports
@@ -139,6 +142,7 @@ wrk fold                             the folded board as JSON
 wrk claim | complete | fail | release | cancel | reopen | events | reconcile
                                      a fenced board (board.fenced: true): checked task
                                      operations, events and recovery; see help/guide/board.md
+                                     and help/guide/ipc.md
 wrk task|next|fold --workload W …    the same on workload W (a file or a name), from any folder
 wrk logs    [workload] [roles…]      the output logs of the roles; --delete removes them
 wrk check   [workload]               validate a workload file
@@ -160,6 +164,28 @@ How it runs things:
 - A role that exits stays visible as **exited**; `wrk restart` (or `wrk up`) respawns it.
 - The board is append-only JSON Lines, folded by `id` with later rows winning. A malformed
   line is skipped and counted. `wrk task` rejects a `status` outside `status_enum`.
+
+How the team talks (the full description is `help/guide/ipc.md`):
+
+- **Messages.** Agents dispatch and reply with Claude's own `SendMessage`. solWrk does not
+  carry or store them, and nothing depends on a message alone.
+- **The ledger.** The board file is the only authority on a task. Every read-then-write
+  runs under a kernel lock (`flock`) on `<state dir>/locks/board-<key>.lock`; a lock ends
+  with its holder, so none is ever stale.
+- **A fenced board** (`board.fenced: true`). Every row is an operation (`claim`,
+  `complete`, `fail`, `release`, `cancel`, `reopen`) checked against the state the earlier
+  rows left. A claim carries an attempt number and the role instance (`WRK_INSTANCE`, new
+  on every start), so an old session or an old attempt cannot complete a task. A row that
+  is not legal changes nothing and is reported as ignored.
+- **Events.** What a role must hear about (a completion, a failure, a worker that went
+  away, an API error) is written to `<state dir>/events/<key>.jsonl` and kept until the
+  role acknowledges it with `wrk events --ack`. The runner types the line
+  `[wrk] N unread events — run: wrk events` into an idle agent's pane to wake it.
+- **Recovery.** `wrk reconcile` retires the claim of a role that is gone and offers unread
+  events again. It runs after `wrk up`, `restart` and `down`, after a session ends, and
+  once a minute in a `recon` shell role (`exec wrk reconcile --watch`).
+- **tmux that does not answer** is "unknown", never "nothing runs": nothing is started,
+  stopped or retired on it.
 
 ## The cockpit
 
@@ -293,8 +319,8 @@ a service), and stays in the browser history; treat both like a password.
 ## Layout of this folder
 
 ```
-shared/      workload spec, board engine, tmux access, wire types
-runner/      the wrk CLI, the role prompt library (runner/roles), tmux.conf
+shared/      workload spec, board engine (board, boardops), events, lock, tmux access, wire types
+runner/      the wrk CLI, fenced-board commands, reconcile, the role prompt library (runner/roles), tmux.conf
 backend/     auth, session registry, PTY broker, lifecycle gateway, file views
 frontend/    tree, Dockview workspace, xterm.js terminals, board and file panels
 workloads/   examples: demo, orchard, docs-km

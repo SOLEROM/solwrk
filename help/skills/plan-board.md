@@ -13,6 +13,8 @@ Turns an objective into tasks on the board of a workload that exists. It is the 
 
 A wrong task is corrected by a later row, never undone. A workload without `board` gets the block to add, and nothing else.
 
+On a [fenced board](../guide/board.md#a-fenced-board) nothing changes for planning: `wrk task` creates each task as `open`. A task that may be started again by itself after an interruption gets `idempotent=true max_attempts=<n>`; without them it becomes `blocked` and waits for a decision.
+
 ## Parameters
 
 | Parameter | Meaning |
