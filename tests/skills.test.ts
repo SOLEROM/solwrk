@@ -333,6 +333,36 @@ describe('the skills API', () => {
     expect(tmuxRaw(socket, ['list-sessions'])).not.toContain('skill-add-role');
   });
 
+  it('spins the shipped new-workload in the folder the dialog names, and in the folder for new workloads without one', async () => {
+    const { planNewWorkloadSkill } = await import('../shared/src/skillstart.js');
+    skill('new-workload', readFileSync(join(REPO, 'skills', 'new-workload', 'SKILL.md'), 'utf8'));
+    const target = join(dir, 'my teams');
+    mkdirSync(target);
+    const before = readFileSync(join(dir, 'config', 'skills.yaml'), 'utf8');
+    const shown = (): string => tmuxRaw(socket, ['capture-pane', '-p', '-J', '-t', '=skill-new-workload:']);
+
+    const plan = planNewWorkloadSkill((await call('GET', '/api/skills')).json.data, { name: 'docs', folder: target });
+    expect(plan).toEqual({ do: 'spin', values: { folder: target, name: 'docs' } });
+    const run = await call('POST', '/api/skills/new-workload/spin', { values: (plan as { values: unknown }).values });
+    expect(run.json.data).toMatchObject({ code: 0, session: 'skill-new-workload', terminalId: `other:${socket}/skill-new-workload` });
+    await until(() => shown().includes('cwd='));
+    expect(shown()).toContain(`cwd=${target}`); // the session starts where the workload is saved
+    expect(shown()).toContain('name=skill-new-workload');
+    const env = tmuxRaw(socket, ['show-environment', '-t', '=skill-new-workload']);
+    expect(env).toContain(`"folder":${JSON.stringify(target)}`);
+    expect(env).toContain('"name":"docs"');
+    expect(readFileSync(join(dir, 'config', 'skills.yaml'), 'utf8')).toBe(before); // the values of a spin are not saved
+
+    // no folder, or one that does not exist: the folder for new workloads
+    for (const folder of ['', join(dir, 'not there')]) {
+      expect((await call('POST', '/api/skills/new-workload/stop', {})).json.data.output).toContain('stopped');
+      expect((await call('POST', '/api/skills/new-workload/spin', { values: { folder } })).json.data.code).toBe(0);
+      await until(() => shown().includes('cwd='));
+      expect(shown(), folder).toContain(`cwd=${teams}`);
+    }
+    expect((await call('POST', '/api/skills/new-workload/stop', {})).json.data.output).toContain('stopped');
+  });
+
   it('spins the shipped status-report for a workload, with the tools of a reader and the saved period', async () => {
     const { STATUS_REPORT, planWorkloadSkill } = await import('../shared/src/skillstart.js');
     skill('status-report', readFileSync(join(REPO, 'skills', 'status-report', 'SKILL.md'), 'utf8'));

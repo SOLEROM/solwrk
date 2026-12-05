@@ -119,6 +119,11 @@ folder, checks the file with `wrk check`, and puts it in the menu with `wrk add`
 | Write role prompts | On: a prompt file per role, shaped by your answers. Off: the built-in prompts. |
 | Save in | The folder that gets the new workload's folder. Empty: the folder for new workloads from Config. |
 
+Its session starts in the **Save in** folder when that is set and exists, otherwise in
+the folder for new workloads. The New workload dialog can start it for you: under
+**Start from**, **An interview with Claude** spins it with the dialog's folder and name.
+See [The Config view](config-view.md).
+
 When it is done, edit the result in Config > Workloads and start it from the Workloads
 menu.
 
@@ -311,7 +316,7 @@ What the agent has to do, in plain text…
 |-----|---------|---------|
 | `description` | required | What the skill does. The card shows its first sentence. |
 | `name` | the folder name | The name shown on the card. |
-| `dir` | `solwrk` | Where the session starts: `solwrk` (the solWrk folder), `workloads` (the folder for new workloads) or `home`. |
+| `dir` | `solwrk` | Where the session starts: `solwrk` (the solWrk folder), `workloads` (the folder for new workloads; a path parameter with the key `folder` that names a folder that exists takes its place) or `home`. |
 | `permission_mode` | `default` | `default`, `acceptEdits` or `plan`. |
 | `tools` | `[Read, Grep, Glob]` | The tools the agent may use without asking, for example `Bash(wrk check *)`. |
 | `model` | none | The model. Without it Claude uses its own default. |

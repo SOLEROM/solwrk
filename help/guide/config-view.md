@@ -129,7 +129,7 @@ name, so the cockpit would list them under **Other terminals**. Stop the workloa
 |-------|---------|
 | Name | The workload's name, and the name of its folder. Letters, digits, `-` and `_`. |
 | Folder to create it in | Where the workload's folder is made. A full path, or one that starts with `~/`. This folder must exist. |
-| Start from | What the file holds at first: a manager with a worker and a board, one agent, or shells only. |
+| Start from | What the file holds at first: a manager with a worker and a board, one agent, or shells only. The fourth choice, **An interview with Claude**, writes no file itself; see below. |
 
 The result is `<folder>/<name>/workload.yaml`. The dialog shows the path before you
 create it. The new file opens in the editor, where you define its roles. Nothing is
@@ -143,6 +143,17 @@ folder if it is missing; any other folder you type must exist already.
 
 Nothing is overwritten: if a folder of that name is already there, or a workload of
 that name is already listed, the dialog says so and creates nothing.
+
+**An interview with Claude** under **Start from** hands the work to the `new-workload`
+skill. The button becomes **Start the interview**. It spins the skill in a new terminal
+whose session starts in the folder of the dialog, with that folder as the skill's
+**Save in** and the name as its **Workload name**, and opens the terminal as a panel.
+The name may stay empty: the interview settles it. The skill asks what the team is for,
+shows a summary, and writes `<folder>/<name>/workload.yaml` with its role prompts after
+your yes. The other parameters of the skill (depth, shape) take the values saved in the
+Skills view. The choice is shown only when the skill is in the `skills/` folder. If its
+session runs already, the dialog opens that terminal and says so: stop it in the Skills
+view to start again. See [new-workload](../skills/new-workload.md).
 
 **Add an existing file** lists a workload file that is already on this machine. Give its
 full path, or press **Browse…** to pick it: the picker walks the folders of the machine

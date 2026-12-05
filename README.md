@@ -245,7 +245,8 @@ It listens on `127.0.0.1` only (port 6009, from `.port`) and prints a sign-in li
   Each file is edited as a form or as raw YAML; the text is checked before it is saved,
   and a settings change applies without a restart. "New workload" creates a workload
   (its own folder with a `workload.yaml`, from a starting point) in the folder you name,
-  by default the `workloads_dir` setting, or lists an existing workload file.
+  by default the `workloads_dir` setting, or lists an existing workload file. Its
+  starting point "An interview with Claude" spins the `new-workload` skill in that folder.
 - **Help.** The manual: the Markdown pages in `help/`, shown as a tree with the open page
   beside it. It covers the app's logic and every setting. Pages are read from disk each
   time, so editing one needs no build and no restart (rules in `help/reference/manual.md`).

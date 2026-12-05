@@ -266,6 +266,9 @@ const expand = (path: string): string => resolve(path === '~' || path.startsWith
 
 export interface SkillLaunch { argv: string[]; cwd: string }
 
+/** The `path` parameter that says where a `dir: workloads` skill saves what it makes. Set, its session starts there. */
+export const SAVE_FOLDER_PARAM = 'folder';
+
 /**
  * The command a skill's pane runs and the folder it runs in. The SKILL.md text is added to
  * the system prompt as it is; the parameter values and the places of this installation
@@ -273,7 +276,12 @@ export interface SkillLaunch { argv: string[]; cwd: string }
  */
 export async function skillLaunch(skill: Skill, values: SkillValues, workloadsDir: string, env: NodeJS.ProcessEnv = process.env): Promise<SkillLaunch> {
   const root = repoRoot();
-  const cwd = skill.dir === 'workloads' ? workloadsDir : skill.dir === 'home' ? homedir() : root;
+  // A skill that makes a workload starts where the workload is to be saved: its `folder`
+  // parameter when that names a folder that exists, the folder for new workloads otherwise.
+  const target = skill.params.some((p) => p.key === SAVE_FOLDER_PARAM && p.type === 'path') ? values[SAVE_FOLDER_PARAM] : '';
+  const saveIn = skill.dir === 'workloads' && typeof target === 'string' && target !== '' && (await fs.stat(expand(target)).catch(() => null))?.isDirectory()
+    ? expand(target) : null;
+  const cwd = saveIn ?? (skill.dir === 'workloads' ? workloadsDir : skill.dir === 'home' ? homedir() : root);
   // The agent works in `cwd`, and in a folder given as a parameter when that exists.
   // These it may only read: a rule per folder, not --add-dir, which would also let it edit them.
   const readOnly = [join(root, 'help'), join(root, 'runner', 'roles'), skill.folder].map((d) => `Read(/${d}/**)`);

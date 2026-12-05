@@ -5,7 +5,7 @@ import type { SkillParam, SkillView } from '../shared/src/protocol.js';
 import { COMMANDS } from '../shared/src/shortcuts.js';
 import {
   ADD_ROLE, GROOM_BOARD, HANDOFF, PLAN_BOARD, REVIEW_WORKLOAD, ROLE_SKILLS, SKILLS_MENU_LABEL, STATUS_REPORT, TRIAGE_FINDINGS, TUNE_PROMPT, WHY_STUCK, WORKLOAD_SKILLS,
-  planWorkloadSkill, roleSkillEntries, skillPanelTitle, workloadFileParts, workloadSkillStarted, type WorkloadSkill,
+  NEW_WORKLOAD, newWorkloadSkillStarted, planNewWorkloadSkill, planWorkloadSkill, roleSkillEntries, skillPanelTitle, workloadFileParts, workloadSkillStarted, type WorkloadSkill,
 } from '../shared/src/skillstart.js';
 import { REPO } from './helpers.js';
 
@@ -239,6 +239,59 @@ describe('the skill entries of a role\'s menu', () => {
       for (const page of ['cockpit.md', 'workloads.md', 'skills-view.md']) {
         expect(readFileSync(join(REPO, 'help', 'guide', page), 'utf8'), `${one.label} in ${page}`).toContain(`**${one.label}**`);
       }
+    }
+  });
+});
+
+describe('new-workload: "An interview with Claude" in the New workload dialog', () => {
+  const nw = (over: Partial<SkillView> = {}): SkillView => view({
+    id: 'new-workload', session: 'skill-new-workload', terminalId: 'other:sock/skill-new-workload',
+    params: [param('name', 'text'), param('objective', 'text'), param('folder', 'path')], ...over,
+  });
+  const run = (code: number, output: string) => ({ code, output, session: 'skill-new-workload', terminalId: 'other:sock/skill-new-workload' });
+  const typed = { name: 'docs', folder: '/srv/teams' };
+
+  it('spins with the name and the folder of the dialog, and nothing else of the form', () => {
+    expect(planNewWorkloadSkill([view(), nw()], typed)).toEqual({ do: 'spin', values: { folder: '/srv/teams', name: 'docs' } });
+    expect(planNewWorkloadSkill([nw({ runtime: 'exited' })], typed)).toMatchObject({ do: 'spin' });
+  });
+  it('sends an empty name too, so a saved one does not name the new workload', () => {
+    expect(planNewWorkloadSkill([nw({ values: { name: 'old' } })], { name: '', folder: '~/teams' })).toEqual({ do: 'spin', values: { folder: '~/teams', name: '' } });
+    // a skill file without the `name` parameter still gets the folder
+    expect(planNewWorkloadSkill([nw({ params: [param('folder', 'path')] })], typed)).toEqual({ do: 'spin', values: { folder: '/srv/teams' } });
+  });
+  it('opens the session that runs, and says that it keeps its values', () => {
+    const plan = planNewWorkloadSkill([nw({ runtime: 'up', error: 'SKILL.md: description is missing', params: [] })], typed);
+    expect(plan).toMatchObject({ do: 'open', terminalId: 'other:sock/skill-new-workload' });
+    expect((plan as { text: string }).text).toContain('new-workload is running already');
+    expect((plan as { text: string }).text).toContain('stop that session first (Skills › new-workload › Stop…)');
+  });
+  it('refuses when the skill is missing, does not load, or cannot take the folder', () => {
+    expect((planNewWorkloadSkill([view()], typed) as { text: string }).text).toContain('The new-workload skill is not in the skills folder');
+    expect((planNewWorkloadSkill([nw({ error: 'SKILL.md: description is missing', params: [] })], typed) as { text: string }).text)
+      .toBe('The new-workload skill does not load, so it cannot be started:\nSKILL.md: description is missing\nSkills in the left menu shows it.');
+    for (const params of [[], [param('folder', 'text')], [param('name', 'text')]]) {
+      const plan = planNewWorkloadSkill([nw({ params })], typed);
+      expect(plan.do).toBe('refuse');
+      expect((plan as { text: string }).text).toContain('no path parameter "folder"');
+    }
+  });
+  it('says what was started, what ran already, and what failed', () => {
+    expect(newWorkloadSkillStarted(run(0, 'skill new-workload: started\n'), '/srv/teams')).toEqual({
+      open: true, bad: false,
+      text: 'new-workload started in /srv/teams. It asks its questions in this terminal; nothing is written before you say yes, and nothing is started.',
+    });
+    expect(newWorkloadSkillStarted(run(0, 'skill new-workload: already running — the values of this call were not applied\n'), '/srv/teams'))
+      .toMatchObject({ open: true, bad: true, text: expect.stringContaining('running already') });
+    expect(newWorkloadSkillStarted(run(1, 'skill new-workload: failed — no server\n'), '/srv/teams'))
+      .toEqual({ open: false, bad: true, text: 'The new-workload skill did not start:\nskill new-workload: failed — no server' });
+  });
+  it('hands over parameters the shipped skill declares, and the manual names the choice', () => {
+    const text = readFileSync(join(REPO, 'skills', 'new-workload', 'SKILL.md'), 'utf8');
+    expect(text).toMatch(/- key: name\n\s+label: [^\n]+\n\s+type: text/);
+    expect(text).toMatch(/- key: folder\n\s+label: [^\n]+\n\s+type: path/);
+    for (const page of ['guide/config-view.md', 'skills/new-workload.md']) {
+      expect(readFileSync(join(REPO, 'help', page), 'utf8'), page).toContain(`**${NEW_WORKLOAD.label}**`);
     }
   });
 });

@@ -3,7 +3,7 @@
 // its terminal, as Spin in the Skills view does.
 // shared/src/skillstart.ts decides what to do; here it is carried out.
 import type { SkillRun, SkillValues, SkillView, WorkloadView } from '../../shared/src/protocol.js';
-import { planWorkloadSkill, skillPanelTitle, workloadSkillStarted, type WorkloadSkill } from '../../shared/src/skillstart.js';
+import { NEW_WORKLOAD, newWorkloadSkillStarted, planNewWorkloadSkill, planWorkloadSkill, skillPanelTitle, workloadSkillStarted, type WorkloadSkill } from '../../shared/src/skillstart.js';
 import { api } from './api.js';
 import { openTerminal, switchWorkload } from './dock.js';
 import { toast } from './store.js';
@@ -33,4 +33,25 @@ export function startWorkloadSkill(entry: WorkloadSkill, workload: WorkloadView,
     })
     .catch((e: Error) => toast(`The ${entry.skill} skill did not start: ${e.message}`, true))
     .finally(() => { starting = false; });
+}
+
+/**
+ * "An interview with Claude" of the New workload dialog: spin new-workload with the name and the
+ * folder typed there and show its terminal. Resolves to true when a terminal was opened, so the
+ * dialog can close; rejects with the reason when nothing can be started, so the dialog can show it.
+ */
+export async function startNewWorkloadSkill(typed: { name: string; folder: string }): Promise<boolean> {
+  const plan = planNewWorkloadSkill(await api.get<SkillView[]>('/api/skills'), typed);
+  if (plan.do === 'refuse') throw new Error(plan.text);
+  if (plan.do === 'open') {
+    openSkillTerminal(NEW_WORKLOAD.skill, plan.terminalId);
+    toast(plan.text, true);
+    return true;
+  }
+  const run = await api.post<SkillRun>(`/api/skills/${NEW_WORKLOAD.skill}/spin`, { values: plan.values });
+  const said = newWorkloadSkillStarted(run, typed.folder);
+  if (!said.open) throw new Error(said.text);
+  openSkillTerminal(NEW_WORKLOAD.skill, run.terminalId);
+  toast(said.text, said.bad);
+  return true;
 }

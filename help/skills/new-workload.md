@@ -28,9 +28,13 @@ Then you edit the result in Config › Workloads and start it from the Workloads
 
 | Place | How you start it |
 |-------|------------------|
-| Workload menu, palette | None: it works on no workload that exists. **+ New workload…** in Config is a plain form and does not use this skill. |
+| Workload menu, palette | None: it works on no workload that exists. |
+| The New workload dialog | Under **Start from**, choose **An interview with Claude**, then **Start the interview**. The folder of the dialog becomes **Save in**, the name (it may be empty) **Workload name**; the other parameters take their saved values. |
 | Skills view | The card `new-workload`: set the parameters, then **Spin**. |
 | Terminal | `wrk skill new-workload name=docs depth=quick` |
+
+The session starts in the **Save in** folder when that is set and exists, otherwise in
+the folder for new workloads. So the agent stands where the workload is saved.
 
 The session is the tmux session `skill-new-workload`, shown as the panel `skill · new-workload` and
 under **Other terminals**. The text the agent is told is `skills/new-workload/SKILL.md`.

@@ -13,7 +13,7 @@ In the order of a team's life:
 
 | Skill | What it does | Writes | Menu entry |
 |-------|--------------|--------|------------|
-| [new-workload](new-workload.md) | Interviews you, then writes a new workload. | A new workload folder. | None (Skills view only). |
+| [new-workload](new-workload.md) | Interviews you, then writes a new workload. | A new workload folder. | None. The New workload dialog offers it as **An interview with Claude**. |
 | [add-role](add-role.md) | Adds one role to a team that exists. | The workload file and a prompt file. | **Add a role…** |
 | [plan-board](plan-board.md) | Turns an objective into tasks on the board. | Board rows. | **Plan the board…** |
 | [review-workload](review-workload.md) | Lists what to change in a workload, by severity. | Nothing. | **Review workload…** |
@@ -33,11 +33,12 @@ board appends rows; none edits or deletes a line of the ledger.
 
 A skill is started from one of these places. They all do the same thing: start one Claude
 session in tmux, named `skill-<id>`, and open it as a terminal panel. `new-workload` works
-on no workload that exists, so it has no menu entry.
+on no workload that exists, so it has no menu entry; the New workload dialog starts it.
 
 | Place | What it does |
 |-------|--------------|
 | **Skills** in the left menu | The card of the skill: set every parameter, then **Spin**. |
+| The New workload dialog, **Start from** | **An interview with Claude** spins `new-workload` with the dialog's folder and name, in a session that starts in that folder. |
 | The `⋯` menu of a workload, **Skills ▸** | One entry per skill that works on a workload. It spins the skill with that workload's folder and file filled in; the other parameters take their saved values. |
 | The menu of a role | **Tune this role's prompt…** (Claude roles) and **Why is this role stuck…** (any role): the same two skills, with the role filled in as well. |
 | The command palette (**Ctrl+Shift+K**) | A command with the name of each menu entry, for the workload that is shown. None has a default key; give it one in Config › Keyboard shortcuts. |

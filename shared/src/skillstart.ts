@@ -214,3 +214,48 @@ export function workloadSkillStarted(entry: WorkloadSkill, run: SkillRun, worklo
   if (run.output.includes('already running')) return { open: true, text: running(entry, workload), bad: true };
   return { open: true, text: `${entry.skill} started for ${workload}. ${entry.started}`, bad: false };
 }
+
+/** The new-workload skill as a starting point of the "New workload" dialog, and the words the dialog uses for it. */
+export const NEW_WORKLOAD = {
+  skill: 'new-workload',
+  /** The id of the dialog's "Start from" choice. No file template has it. */
+  choice: 'skill',
+  label: 'An interview with Claude',
+  desc: 'Spins the new-workload skill in a new terminal that starts in the folder above. It asks what the team is for, then writes the workload file and its role prompts after your yes.',
+  /** The dialog's button while this choice is taken. */
+  action: 'Start the interview',
+  /** The `text` parameter that takes the name typed in the dialog. */
+  nameParam: 'name',
+  /** The `path` parameter that takes the folder typed in the dialog. A session of a skill starts in it (shared/src/skills.ts). */
+  folderParam: 'folder',
+} as const;
+
+const newWorkloadRunning = (): string =>
+  `${NEW_WORKLOAD.skill} is running already. This is its terminal: it keeps the name and the folder it was started with.\n` +
+  `To start it with what you typed, stop that session first (Skills › ${NEW_WORKLOAD.skill} › Stop…), then start the interview again.`;
+
+/**
+ * What "An interview with Claude" in the New workload dialog does, given the skills as `GET /api/skills`
+ * lists them. The name may be empty: the interview settles it. Both values are always sent, so a value
+ * saved in the Skills view never replaces what the dialog shows.
+ */
+export function planNewWorkloadSkill(skills: SkillView[], typed: { name: string; folder: string }): SkillStart {
+  const id = NEW_WORKLOAD.skill;
+  const skill = skills.find((s) => s.id === id);
+  if (!skill) return { do: 'refuse', text: `The ${id} skill is not in the skills folder of this solWrk (skills/${id}/SKILL.md), so no interview can be started. Choose another starting point.` };
+  if (skill.runtime === 'up') return { do: 'open', terminalId: skill.terminalId, text: newWorkloadRunning() };
+  if (skill.error !== null) return { do: 'refuse', text: `The ${id} skill does not load, so it cannot be started:\n${skill.error}\nSkills in the left menu shows it.` };
+  if (!skill.params.some((p) => p.key === NEW_WORKLOAD.folderParam && p.type === 'path')) {
+    return { do: 'refuse', text: `The ${id} skill has no path parameter "${NEW_WORKLOAD.folderParam}", so the folder cannot be handed to it. Spin it from Skills in the left menu.` };
+  }
+  const values: SkillValues = { [NEW_WORKLOAD.folderParam]: typed.folder };
+  if (skill.params.some((p) => p.key === NEW_WORKLOAD.nameParam && p.type === 'text')) values[NEW_WORKLOAD.nameParam] = typed.name;
+  return { do: 'spin', values };
+}
+
+/** What to tell the user after that spin was asked for. `open` says whether there is a terminal to show. */
+export function newWorkloadSkillStarted(run: SkillRun, folder: string): { open: boolean; text: string; bad: boolean } {
+  if (run.code !== 0) return { open: false, text: `The ${NEW_WORKLOAD.skill} skill did not start:\n${run.output.trim()}`, bad: true };
+  if (run.output.includes('already running')) return { open: true, text: newWorkloadRunning(), bad: true };
+  return { open: true, text: `${NEW_WORKLOAD.skill} started in ${folder}. It asks its questions in this terminal; nothing is written before you say yes, and nothing is started.`, bad: false };
+}
