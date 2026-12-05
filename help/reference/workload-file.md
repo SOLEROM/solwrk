@@ -33,6 +33,13 @@ board:
   status_enum: [open, claimed, blocked, done, dropped]
   front_field: target
   columns: [status, priority, target, objective, id, title]
+loop:                          # optional: run the team with nobody at the terminals
+  role: mgr
+  until: "npm test"
+  max_iterations: 20
+  max_minutes: 120
+  fresh_context: false
+  on_done: leave
 state:
   findings: ops/findings
   reports: ops/reports
@@ -67,6 +74,7 @@ presets:
 | `claude_command` | no | The command that starts Claude for every role of this workload (letters, digits, `.`, `_`, `/`, `+`, `-`; a name on PATH or a path). Use it when a workload needs its own Claude build, e.g. `claude-alt`. Overrides the `SOLWRK_CLAUDE` env var. Default: `SOLWRK_CLAUDE` or `claude`. |
 | `defaults` | no | Values for roles that do not set their own. |
 | `board` | no | The task board. Without it the workload has no board. |
+| `loop` | no | Run the team as a loop with nobody at the terminals: `wrk loop` gives one role one more turn until a goal is reached. See [`loop`](#loop). |
 | `state` | no | Folders the cockpit may show, as `key: folder`. |
 | `roles` | yes | The list of roles. It must not be empty. |
 | `presets` | no | Layout buttons for the cockpit's bottom bar. |
@@ -294,6 +302,29 @@ If the log file cannot be written, the role starts all the same and `wrk` says
 | `fenced` | `false` | `true`: tasks change state only through checked commands (`wrk claim`, `wrk complete`, …), and a worker that goes away does not leave a task claimed. It needs `activity_hooks: true` and the five default statuses in `status_enum`. Give the workload a shell role with `command: "exec wrk reconcile --watch"`; `wrk check` says when it is missing. The library prompts `builtin:mgr` and `builtin:worker` then use the fenced commands; a prompt of your own must do so too. See [A fenced board](../guide/board.md#a-fenced-board). |
 
 See [The task board](../guide/board.md).
+
+## `loop`
+
+```yaml
+loop:
+  until: "npm test"
+  max_iterations: 20
+```
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `role` | `mgr` | The Claude role that gets the turns: a role id as `wrk check` prints it (`wrk-ingest` for a front). |
+| `prompt` | a built-in line | The text of a turn: inline text, or a file beside the workload file. It is typed as one line after the mark `[wrk loop]`. Variables: those of the role's prompt, and `{{iteration}}`, `{{max_iterations}}`, `{{reason}}` (why the goal is not reached). |
+| `until` | none | A shell command of one line, run in `root` while the team is idle. Status 0: the goal is reached. Without it the board decides: no task `open` or `claimed`. |
+| `max_iterations` | `20` | The most turns one run of `wrk loop` gives: 1 to 1000. |
+| `max_minutes` | `120` | The most minutes one run of `wrk loop` takes: 1 to 10080 (a week). |
+| `fresh_context` | `false` | `true`: the role is restarted before each turn, so every iteration starts with an empty context. |
+| `on_done` | `leave` | `down`: stop the team when the goal is reached. A loop that ends without reaching it never stops the team. |
+
+The block needs `activity_hooks: true`, and a goal: a `board`, or `until`, or both. It
+only declares the loop; `wrk loop` runs it, by hand or as a shell role with
+`command: "exec wrk loop"`. `wrk check` prints the block in one line and says when no
+role runs it. See [Running a team as a loop](../guide/loop.md).
 
 ## `state`
 

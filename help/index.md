@@ -60,6 +60,8 @@ How things work:
 - [The task board](guide/board.md): the ledger, how tasks are picked, and the fenced board.
 - [How the team talks](guide/ipc.md): messages, the ledger, events, wake hints, the lock
   and recovery, and what happens when a part fails.
+- [Running a team as a loop](guide/loop.md): a team that runs with nobody at the
+  terminals until a goal is reached (`loop:`, `wrk loop`).
 - [Running as a service](guide/service.md): the systemd unit.
 
 Look things up:

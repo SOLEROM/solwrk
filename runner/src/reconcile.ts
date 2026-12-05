@@ -95,7 +95,8 @@ function deadline(task: Row, now: number, noActivityS: number, stalledS: number)
   };
 }
 
-async function typeInto(pane: PaneInfo, text: string): Promise<boolean> {
+/** Type one line into a pane and press Enter. False when tmux did not take it. */
+export async function typeInto(pane: PaneInfo, text: string): Promise<boolean> {
   const target = `=${pane.session}:`;
   if ((await tmux(['send-keys', '-t', target, '-l', text])).code !== 0) return false;
   await new Promise((r) => setTimeout(r, ENTER_DELAY_MS)); // a line that arrives with its Enter is taken for a paste

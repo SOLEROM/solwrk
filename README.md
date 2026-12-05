@@ -100,6 +100,12 @@ presets:
   - { name: "Manager focus", layout: mgr-wide }   # mgr-wide | grid | all | knowledge
 ```
 
+An optional `loop:` block runs the team with nobody at the terminals (a Ralph loop):
+`wrk loop` gives the manager one more turn while the goal is not reached and the whole
+team is idle, and ends with status 0 or 1. The goal is the board (no task open or claimed),
+an `until` command that exits 0, or both; `max_iterations` and `max_minutes` bound it. See
+`help/guide/loop.md`.
+
 A mistake is reported with the file and line, for example
 `workload.yaml:14: roles[2].kind must be one of: claude, shell`.
 
@@ -144,6 +150,8 @@ wrk claim | complete | fail | release | cancel | reopen | events | reconcile
                                      operations, events and recovery; see help/guide/board.md
                                      and help/guide/ipc.md
 wrk task|next|fold --workload W …    the same on workload W (a file or a name), from any folder
+wrk loop    [workload]               a workload with a `loop:` block: run it with nobody at the
+                                     terminals until its goal is reached (help/guide/loop.md)
 wrk logs    [workload] [roles…]      the output logs of the roles; --delete removes them
 wrk check   [workload]               validate a workload file
 wrk forget  [workload]               take a workload off the menu (the file stays)

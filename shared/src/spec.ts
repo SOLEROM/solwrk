@@ -7,6 +7,7 @@ import { FRONT_ID, isId } from './ids.js';
 import { OUTPUT_LOG } from './loglimits.js';
 import { MODEL_SOURCES, type ModelSource } from './models.js';
 import { roleLibraryDir } from './paths.js';
+import { MANAGER_ROLE } from './failure.js';
 import { render, type TemplateVars } from './template.js';
 
 export type RoleKind = 'claude' | 'shell';
@@ -57,6 +58,31 @@ export interface BoardSpec {
   fenced: boolean;
 }
 
+/** How the loop asks whether to go on, and how it ends. The defaults of `loop:`. */
+export const LOOP = { maxIterations: 20, iterationsCap: 1000, maxMinutes: 120, minutesCap: 10080, untilMax: 2000 } as const;
+export const LOOP_ON_DONE = ['leave', 'down'] as const;
+export type LoopOnDone = (typeof LOOP_ON_DONE)[number];
+
+/**
+ * `loop:` — run the team as a loop with nobody at the terminals (`wrk loop`,
+ * runner/src/loop.ts): while the goal is not reached and the whole team is idle, `role`
+ * gets one more turn.
+ */
+export interface LoopSpec {
+  /** The Claude role that is fed: a role id after the fronts are expanded. */
+  role: string;
+  /** The text of the turn: inline text or a file beside the workload file. Null: the built-in line. */
+  prompt: string | null;
+  /** A shell command, run in `root` while the team is idle; status 0 means the goal is reached. Null: the board alone decides. */
+  until: string | null;
+  maxIterations: number;
+  maxMinutes: number;
+  /** Restart `role` before each turn, so that every iteration starts with an empty context. */
+  freshContext: boolean;
+  /** What happens to the team when the goal is reached. */
+  onDone: LoopOnDone;
+}
+
 export interface Workload {
   name: string;
   /** Workspace group key (`base`): workloads with the same one are shown as a group that shares the board, the state folders and the root. Defaults to `name`. */
@@ -76,6 +102,8 @@ export interface Workload {
   /** The command that starts Claude for every role of this workload (`claude_command`). Null: fall back to `SOLWRK_CLAUDE` or `claude`. */
   claudeCommand: string | null;
   board: BoardSpec | null;
+  /** Null: the workload is not run as a loop. */
+  loop: LoopSpec | null;
   state: Record<string, { rel: string; abs: string }>;
   roles: RoleSpec[];
   fronts: string[];
@@ -84,9 +112,10 @@ export interface Workload {
 
 export class SpecError extends Error {}
 
-const TOP_KEYS = ['name', 'base', 'root', 'name_prefix', 'activity_hooks', 'output_log', 'output_log_max_kb', 'claude_command', 'defaults', 'board', 'state', 'roles', 'presets'];
+const TOP_KEYS = ['name', 'base', 'root', 'name_prefix', 'activity_hooks', 'output_log', 'output_log_max_kb', 'claude_command', 'defaults', 'board', 'loop', 'state', 'roles', 'presets'];
 const CLAUDE_COMMAND = /^[A-Za-z0-9./][A-Za-z0-9._/+-]{0,127}$/;
 const DEFAULT_KEYS = ['kind', 'permission_mode', 'tools', 'disallowed_tools', 'model_source', 'model'];
+const LOOP_KEYS = ['role', 'prompt', 'until', 'max_iterations', 'max_minutes', 'fresh_context', 'on_done'];
 const BOARD_KEYS = ['file', 'fields', 'status_enum', 'front_field', 'columns', 'fenced'];
 /** Fields a fenced board has besides the declared ones: the operations set them, or read them as the retry policy. */
 export const FENCED_FIELDS = ['attempt', 'instance', 'claimed_by', 'claimed_ts', 'error', 'idempotent', 'max_attempts'];
@@ -364,6 +393,28 @@ export function parseWorkload(text: string, file: string): Workload {
     c.fail(['roles'], `mixes permission modes (${[...modes].join(', ')}); peers only wake each other inside one class`);
   }
 
+  let loop: LoopSpec | null = null;
+  if (top.loop !== undefined && top.loop !== null) {
+    const l = c.keys(['loop'], top.loop, LOOP_KEYS);
+    if (!activityHooks) c.fail(['loop'], 'needs `activity_hooks: true`: the loop reads from the roles\' hooks whether the team is idle');
+    const roleId = c.str(['loop', 'role'], l.role, MANAGER_ROLE);
+    const agents = roles.filter((r) => r.kind === 'claude').map((r) => r.id).join(', ') || 'none';
+    const target = roles.find((r) => r.id === roleId) ?? c.fail(l.role === undefined ? ['loop'] : ['loop', 'role'], `names the role "${roleId}", which this workload does not have (Claude roles: ${agents})`);
+    if (target.kind !== 'claude') c.fail(['loop', 'role'], `must be a Claude role; ${roleId} is a shell (Claude roles: ${agents})`);
+    const until = l.until === undefined || l.until === null ? null : c.str(['loop', 'until'], l.until);
+    if (until !== null && (until.length > LOOP.untilMax || /[\n\r]/.test(until))) c.fail(['loop', 'until'], `must be one line of at most ${LOOP.untilMax} characters (put a longer check in a script)`);
+    if (until === null && board === null) c.fail(['loop'], 'needs a goal: a `board` (the loop ends when no task is open or claimed), or `until` (a command that exits 0 when the goal is reached)');
+    loop = {
+      role: roleId,
+      prompt: l.prompt === undefined || l.prompt === null ? null : c.str(['loop', 'prompt'], l.prompt),
+      until,
+      maxIterations: c.int(['loop', 'max_iterations'], l.max_iterations, LOOP.maxIterations, 1, LOOP.iterationsCap),
+      maxMinutes: c.int(['loop', 'max_minutes'], l.max_minutes, LOOP.maxMinutes, 1, LOOP.minutesCap),
+      freshContext: c.bool(['loop', 'fresh_context'], l.fresh_context, false),
+      onDone: c.oneOf<LoopOnDone>(['loop', 'on_done'], l.on_done, LOOP_ON_DONE, 'leave'),
+    };
+  }
+
   const presets: Workload['presets'] = [];
   if (top.presets !== undefined) {
     if (!Array.isArray(top.presets)) c.fail(['presets'], 'must be a list');
@@ -376,7 +427,7 @@ export function parseWorkload(text: string, file: string): Workload {
     });
   }
 
-  const workload: Workload = { name, base, file, root, namePrefix, activityHooks, outputLog, modelSource, claudeCommand, board, state, roles, fronts, presets };
+  const workload: Workload = { name, base, file, root, namePrefix, activityHooks, outputLog, modelSource, claudeCommand, board, loop, state, roles, fronts, presets };
   // Resolve every prompt and boot reference now, so a bad reference fails at load, not in a pane.
   for (const role of roles) {
     if (role.kind !== 'claude') continue;
@@ -387,7 +438,40 @@ export function parseWorkload(text: string, file: string): Workload {
       c.fail(['roles', i], (err as Error).message);
     }
   }
+  if (loop) {
+    try {
+      loopPrompt(workload, { iteration: 1, reason: 'a check of this file' });
+    } catch (err) {
+      c.fail(['loop', 'prompt'], (err as Error).message);
+    }
+  }
   return workload;
+}
+
+/** The mark every line of the loop begins with, so that a prompt can name it: it is the runner, not a person. */
+export const LOOP_MARK = '[wrk loop]';
+const LOOP_PROMPT =
+  'iteration {{iteration}} of {{max_iterations}}: the goal is not reached yet ({{reason}}). This line is from the runner. ' +
+  'Nobody is at this terminal and nobody will answer: do not wait for a human and do not ask one. ' +
+  'Run `wrk status`, then go on with the work until the goal is reached. Decide open questions yourself and record why.';
+const LOOP_PROMPT_MAX = 1500;
+
+/**
+ * The one line typed into the loop role's pane for an iteration. The variables of the
+ * role's own prompt, and `{{iteration}}`, `{{max_iterations}}`, `{{reason}}` (why the goal
+ * is not reached). It is typed into a terminal, so it is one line without control characters.
+ */
+export function loopPrompt(workload: Workload, at: { iteration: number; reason: string }): string {
+  const loop = workload.loop;
+  const role = workload.roles.find((r) => r.id === loop?.role);
+  if (!loop || !role) throw new Error(`workload ${workload.name} declares no loop`);
+  if (loop.prompt?.startsWith('builtin:')) throw new Error('takes text or a file path; leave it out for the built-in line');
+  const text = loop.prompt === null ? LOOP_PROMPT : readRef(workload, loop.prompt, '', '', true);
+  const vars = { ...templateVars(workload, role), iteration: String(at.iteration), max_iterations: String(loop.maxIterations), reason: at.reason };
+  const flat = render(text, vars, 'loop prompt').replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (flat === '') throw new Error('is empty');
+  const line = `${LOOP_MARK} ${flat}`;
+  return line.length <= LOOP_PROMPT_MAX ? line : `${line.slice(0, LOOP_PROMPT_MAX - 1).trimEnd()}…`;
 }
 
 export function templateVars(workload: Workload, role: RoleSpec): TemplateVars {

@@ -18,6 +18,8 @@ import { chooseModel, LOCAL_UNSET, ModelError } from '../../shared/src/models.js
 import { launchArgv, loadWorkload, SpecError, type RoleSpec, type Workload } from '../../shared/src/spec.js';
 import { teamTargets } from '../../shared/src/team.js';
 import { newWorkloadDir } from '../../backend/src/config.js';
+import { loopLine } from '../../shared/src/loop.js';
+import { loopStatus, runLoop } from './loop.js';
 import { skillDown, skillUp } from './skillops.js';
 import { roleFailed } from './failed.js';
 import { deleteLogs, down, findRoles, logStates, restart, roleStates, up, type RoleResult } from './ops.js';
@@ -51,6 +53,11 @@ const HELP = `wrk — run a standing team of agents and shells from one workload
   wrk status [workload] --json         board, roles and unread events as JSON
   wrk restart … --expect-instance ID   only if the role still runs as that instance
   claim, complete, fail, release, cancel, reopen and events take --workload W like task.
+
+ a workload with a loop: block (it runs with nobody at the terminals):
+  wrk loop [workload]                  start the team and give the loop role one more turn while the goal is
+                                       not reached and the team is idle; ends 0 (reached) or 1 (not reached)
+
   wrk logs    [workload] [roles…]      the output logs of the roles: file, size, written now or not
   wrk logs    [workload] --delete [roles…]   delete those logs (all of the workload if no role is named)
   wrk check   [workload]               validate a workload file and print what it expands to
@@ -235,6 +242,14 @@ async function fenceFirst(workload: Workload): Promise<void> {
 
 /** The roles of a fenced workload need a pane that runs `wrk reconcile --watch`. */
 const hasWatcher = (workload: Workload): boolean => workload.roles.some((r) => r.kind === 'shell' && /\bwrk\s+reconcile\b.*--watch/.test(r.command ?? ''));
+/** True when a shell role of the workload runs `wrk loop`: the loop then starts with the team. */
+const hasLoopRole = (workload: Workload): boolean => workload.roles.some((r) => r.kind === 'shell' && /\bwrk\s+loop\b/.test(r.command ?? ''));
+/** The `loop:` block in one line, for `wrk check`. */
+function loopSummary(workload: Workload): string {
+  const loop = workload.loop!;
+  const goal = [workload.board ? 'no task open or claimed' : '', loop.until ? `\`${loop.until}\` exits 0` : ''].filter(Boolean).join(' and ');
+  return `loop: role ${loop.role}, until ${goal}; at most ${loop.maxIterations} iterations, ${loop.maxMinutes} min; ${loop.freshContext ? 'fresh context each iteration' : 'one session'}; on_done ${loop.onDone}`;
+}
 
 function which(cmd: string): string | null {
   if (cmd.includes('/')) return existsSync(cmd) ? resolve(cmd) : null;
@@ -352,6 +367,7 @@ async function status(workload: Workload, json = false): Promise<number> {
         next: Object.fromEntries([['', nextTask(fold.rows, workload.board.frontField)?.id ?? null], ...fronts.map((f) => [f, nextTask(fold.rows, workload.board!.frontField, f)?.id ?? null])]),
       } : null,
       roles: states.map((s) => ({ id: s.role.id, name: s.role.name, kind: s.role.kind, front: s.role.front, runtime: s.runtime, instance: s.instance })),
+      loop: ((l) => (l ? { ...l.record, alive: l.alive } : null))(loopStatus(workload)),
       events: { unread: events.length, list: events },
     }, null, 2));
     return 0;
@@ -374,6 +390,9 @@ async function status(workload: Workload, json = false): Promise<number> {
     const since = uptimeNote(s, now);
     console.log(`  ${s.role.id.padEnd(18)} ${s.runtime.padEnd(8)} ${s.role.kind}${s.role.kind === 'claude' ? `  --name ${s.role.name}` : ''}${since && `  (${since})`}${s.logging ? '  [output logged]' : ''}`);
   }
+  const loop = loopStatus(workload);
+  if (loop) console.log(`\nloop: ${loopLine(loop.record, loop.alive)}`);
+  else if (workload.loop) console.log(`\nloop: not started (wrk loop ${workload.name})`);
   if (fold?.fenced) await note(workload, who);
   return 0;
 }
@@ -487,6 +506,10 @@ async function main(argv: string[]): Promise<number> {
       const { workload } = pick(args);
       console.log(`ok: ${workload.file}\n  name ${workload.name}, root ${workload.root}${workload.activityHooks ? ', activity hooks on' : ''}${workload.board?.fenced ? ', fenced board' : ''}${workload.outputLog ? `, output log on (at most ${workload.outputLog.maxKb} kB per role)` : ''}`);
       if (workload.board?.fenced && !hasWatcher(workload)) console.log('  note: no role runs `wrk reconcile --watch` (add: - { id: recon, kind: shell, command: "exec wrk reconcile --watch" })');
+      if (workload.loop) {
+        console.log(`  ${loopSummary(workload)}`);
+        if (!hasLoopRole(workload)) console.log(`  note: no role runs \`wrk loop\`; start it yourself (wrk loop ${workload.name}), or add: - { id: loop, kind: shell, command: "exec wrk loop" }`);
+      }
       for (const r of workload.roles) {
         console.log(`  ${r.id.padEnd(18)} ${r.kind.padEnd(6)} ${r.kind === 'claude' ? `--name ${r.name} [${r.tools.join(' ')}]` : r.command ?? '(login shell)'}${r.defaultUp ? '' : '  (not in the default set)'}`);
       }
@@ -645,6 +668,22 @@ async function main(argv: string[]): Promise<number> {
         }
         await wait(every);
       }
+    }
+    case 'loop': {
+      const o = options(args, [], ['--interval', '--quiet', '--settle']);
+      const { workload, rest } = pick(o.rest);
+      if (rest.length > 0) throw new UsageError('usage: wrk loop [workload]');
+      if (!workload.loop) throw new UsageError(`workload ${workload.name} declares no loop: add a \`loop:\` block to ${workload.file} (help: The workload file, "loop")`);
+      const seconds = (name: string): number | undefined => {
+        const text = o.value.get(name);
+        if (text === undefined) return undefined;
+        if (!/^\d+(\.\d+)?$/.test(text)) throw new UsageError(`${name} takes a number of seconds`);
+        return Number(text);
+      };
+      const interval = seconds('--interval');
+      rememberWorkloadFile(workload.file);
+      await fenceFirst(workload);
+      return runLoop(workload, { intervalS: interval === undefined ? undefined : Math.max(0.1, interval), quietS: seconds('--quiet'), settleS: seconds('--settle') });
     }
     case 'add': {
       if (args.length !== 1) throw new UsageError('usage: wrk add WORKLOAD_FILE');

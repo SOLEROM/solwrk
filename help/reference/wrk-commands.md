@@ -22,6 +22,7 @@ wrk release|cancel|reopen TASK --why T [--attempt N]  take a claim back, drop a 
 wrk events [--all] [--ack ID …]      the events you have not acknowledged
 wrk reconcile [workload] [--watch] [--interval S]     the recovery pass of a fenced board
 wrk status  [workload] --json        board, roles and unread events as JSON
+wrk loop    [workload]               run a workload with a loop: block until its goal is reached
 wrk logs    [workload] [roles…]      the output logs of the roles: file, size, written now or not
 wrk logs    [workload] --delete [roles…]   delete those logs (all of the workload if no role is named)
 wrk check   [workload]               validate a workload file and print what it expands to
@@ -82,6 +83,7 @@ because it starts outside the workload folder and a tool pattern such as
 | `next`, `fold` | `next` prints the id, the front and the title of one task, separated by tabs, or nothing. `fold` prints every task as JSON. See [The task board](../guide/board.md). |
 | `board init`, `claim`, `complete`, `fail`, `release`, `cancel`, `reopen`, `events` | The commands of a fenced board, see [The task board](../guide/board.md#a-fenced-board). `complete` and `fail` are run in the owner's pane: the role and its instance come from the pane's environment (`WRK_ROLE`, `WRK_INSTANCE`), the attempt from `--attempt`. `--for` takes a role id or an agent name, or `WORKLOAD:ROLE` for a role of another workload on the same board. `events --operator` gives a person's view from inside a role's pane. They take `--workload` like `task`. |
 | `reconcile` | One recovery pass; prints what it did. `--watch` repeats it every `--interval` seconds (60) until it is stopped: the command of the `recon` role. On a board that is not fenced it does nothing. |
+| `loop` | For a workload file with a `loop:` block. Starts the team's default roles, then gives the loop role one more turn while the goal is not reached and the whole team is idle. Ends by itself: 0 when the goal is reached, 1 when the iterations or the minutes ran out or only blocked tasks are left, 2 when the file has no `loop:` block or another `wrk loop` runs for the workload. `wrk status` shows where it stands. See [Running a team as a loop](../guide/loop.md). |
 | `status --json` | The board (`tasks`, `ignored`, `next` per front), the roles with `runtime` and `instance`, and the unread events. |
 | `restart --expect-instance ID` | Restarts the one named role only if it still runs as that instance (`wrk status --json`, or the event that asks for the restart). Otherwise the role is `refused` and left alone. |
 | `--workload` | For `task`, `next`, `fold` and the commands of a fenced board: the workload as a file or a name, see [Which workload](#which-workload). `--workload needs a value …` means the value is missing, `no workload "x": …` that no file and no known workload has that name, and `workload x declares no board` that the workload has no `board` key. Each ends with status 2 and writes nothing. |
@@ -91,7 +93,7 @@ because it starts outside the workload folder and a tool pattern such as
 | Code | Meaning |
 |------|---------|
 | 0 | Done. |
-| 1 | A role could not be started or stopped, or an unexpected error. |
+| 1 | A role could not be started or stopped, or an unexpected error. `wrk loop`: the goal was not reached. |
 | 2 | Wrong usage, a mistake in the workload file, an unknown role, or a refused board row. |
 | 3 | A command of a fenced board was refused: nothing was written. The line `next:` says what to do. |
 
