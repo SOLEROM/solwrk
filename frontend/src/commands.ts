@@ -8,11 +8,12 @@ import { WORKLOAD_SKILLS } from '../../shared/src/skillstart.js';
 import { teamTargets } from '../../shared/src/team.js';
 import { showConfigFile } from './Config.js';
 import {
-  activePanelId, applyPreset, closePanel, cyclePanel, focusPanel, hidePanel, openBoard, openFiles, openFlow, openRoles, openTerminal, presetsOf,
+  activePanelId, closePanel, cyclePanel, focusPanel, hidePanel, openBoard, openFiles, openFlow, openRoles, openTerminal, presetsOf,
   selectView, showAllHidden, switchWorkload, toggleMaximize,
 } from './dock.js';
 import { showHelpPage } from './Help.js';
-import { applyLayout } from './Layouts.js';
+import { applyBarLayout, applyLayout } from './Layouts.js';
+import { overrideOf, ownLayouts } from '../../shared/src/namedlayouts.js';
 import { toggleNotifications } from './notify.js';
 import { startWorkloadSkill } from './skillstart.js';
 import { askTeam, spinShell, store, toast, workloadById } from './store.js';
@@ -57,7 +58,7 @@ const preset = (n: number): Run => withWorkload((workload) => {
   const one = presetsOf(workload)[n];
   if (!one) return `${workload.id} has no layout ${n + 1} on the bottom bar.`;
   selectView(null);
-  applyPreset(workload, one.layout);
+  applyBarLayout(workload, one); // the user's layout saved over it, if there is one
 });
 const team = (verb: LifecycleVerb): Run => withWorkload((workload) => {
   if (workload.id in store.getState().team) return `A team-wide action is under way on ${workload.id}. Wait until it has ended.`;
@@ -205,11 +206,15 @@ function thingItems(): PaletteItem[] {
   const workload = shownWorkload();
   const out: PaletteItem[] = [];
   if (workload) {
-    for (const p of presetsOf(workload)) {
-      out.push({ key: `preset:${p.name}`, title: `Layout: ${p.name}`, keywords: 'preset built-in', hint: `built-in layout · ${workload.id}`, run: () => { selectView(null); applyPreset(workload, p.layout); } });
+    const presets = presetsOf(workload);
+    const mine = namedLayouts?.workload === workload.id ? namedLayouts.items : [];
+    for (const p of presets) {
+      // As on the bottom bar: a layout saved over a built-in one is what its name applies.
+      const hint = overrideOf(p.name, mine) ? `your layout, in place of the built-in one · ${workload.id}` : `built-in layout · ${workload.id}`;
+      out.push({ key: `preset:${p.name}`, title: `Layout: ${p.name}`, keywords: 'preset built-in', hint, run: () => { selectView(null); applyBarLayout(workload, p); } });
     }
     if (namedLayouts?.workload === workload.id) {
-      for (const l of namedLayouts.items) {
+      for (const l of ownLayouts(mine, presets.map((p) => p.name))) {
         out.push({ key: `named:${l.name}`, title: `Layout: ${l.name}`, keywords: 'named saved yours', hint: `your layout · ${workload.id}`, run: () => { selectView(null); applyLayout(workload.id, l.name); } });
       }
     }

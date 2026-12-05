@@ -31,7 +31,8 @@ export function cleanName(raw: unknown): string {
 
 /**
  * Why a name cannot be used, or null. `taken`: the names of the other layouts of the
- * workload. `reserved`: the built-in layouts shown beside them on the bar.
+ * workload. `reserved`: the built-in layouts shown beside them on the bar, where their names
+ * are not to be taken by accident (a rename); saving under one on purpose is `overrideOf`.
  */
 export function nameProblem(raw: unknown, taken: string[], reserved: string[] = []): string | null {
   const name = cleanName(raw);
@@ -43,6 +44,17 @@ export function nameProblem(raw: unknown, taken: string[], reserved: string[] = 
   if (other !== undefined) return `A layout named "${other}" already exists.`;
   return null;
 }
+
+/**
+ * A layout saved under the name of a built-in one stands in for it: the built-in's button on
+ * the bar applies the saved one, until that is deleted or renamed. The one for `builtIn`, or null.
+ */
+export const overrideOf = (builtIn: string, list: NamedLayoutInfo[]): NamedLayoutInfo | null =>
+  list.find((l) => sameName(l.name, builtIn)) ?? null;
+
+/** The layouts that get a button of their own: all but those standing in for a built-in one. */
+export const ownLayouts = (list: NamedLayoutInfo[], builtIns: string[]): NamedLayoutInfo[] =>
+  list.filter((l) => !builtIns.some((b) => sameName(b, l.name)));
 
 export const findLayout = (store: NamedStore, name: unknown): NamedLayout | null =>
   store.layouts.find((l) => sameName(l.name, cleanName(name))) ?? null;

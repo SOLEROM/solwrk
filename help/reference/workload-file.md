@@ -375,3 +375,7 @@ presets:
 
 `layout` is one of `mgr-wide`, `grid`, `all`, `knowledge`. The layouts are described in
 [The cockpit](../guide/cockpit.md). Without `presets` the cockpit shows all four.
+
+In the cockpit, an arrangement of your own can take the place of one of these buttons
+for the workload, without a change to this file: see "Replace a built-in layout" in
+[The cockpit](../guide/cockpit.md).

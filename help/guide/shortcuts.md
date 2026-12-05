@@ -123,7 +123,8 @@ palette.
 
 "Layout 1 to 4" are the built-in layouts in the order of the bottom bar. Your named
 layouts have no commands of their own, because their names are yours: reach them through
-the palette, where each one is a row `Layout: <name>`.
+the palette, where each one is a row `Layout: <name>`. Where you saved a layout in place
+of a built-in one, "Layout 1 to 4" and the palette apply yours, as the bar does.
 
 ## The shortcuts in force here
 

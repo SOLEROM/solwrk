@@ -41,8 +41,9 @@ newer than the build.
   **Help**.
 - **Workspace.** The right side. It shows the panels of **Workloads**, or the view you
   selected in the menu.
-- **Bottom bar.** Layouts for the workload that is shown: the built-in ones, then the
-  ones you saved under a name. At the right, **Save layout…** and two small texts:
+- **Bottom bar.** Layouts for the workload that is shown: the built-in ones (with a dot
+  where you put an arrangement of your own in its place), then the ones you saved under
+  a name. At the right, **Save layout…** and two small texts:
   whether the arrangement of the panels is saved, and `input → focused panel only`.
   Between them, the keys of the command palette.
 
@@ -607,6 +608,7 @@ and **Manage (N)…** open the list with all of them.
 | To | Do this |
 |----|---------|
 | Save the current arrangement | **Save layout…**, type a name, **Save as new**. |
+| Save the current arrangement over a layout that exists | **Save layout…**, click its button in the row **Save over** under the name field (the built-in ones first, then yours), then confirm. Typing its name does the same. |
 | Apply a layout | Click its button on the bar, or **Apply** in the list. |
 | Replace a layout with the current arrangement | **Replace** on its row in the list, then **Replace** again to confirm. Typing its name into the save field leads to the same question. |
 | Rename a layout | **Rename** on its row, type the new name, Enter. |
@@ -622,10 +624,37 @@ Rules for a name:
   as one.
 - No two layouts of one workload have the same name; `Review` and `review` count as the
   same.
-- It cannot be the name of one of the built-in layouts on the bar.
+- The name of a built-in layout on the bar is allowed when you save, and has a meaning
+  of its own: see [Replace a built-in layout](#replace-a-built-in-layout). A rename to
+  such a name is refused.
 
 A name that breaks a rule is said so under the field, and the button stays off. Saving
 never overwrites a layout silently: an existing name is only replaced after you confirm.
+
+### Replace a built-in layout
+
+A built-in layout, such as **Manager focus**, can be replaced by an arrangement of your
+own, for one workload. Its button stays where it is on the bar, gets a small dot, and
+from then on applies what you saved.
+
+| To | Do this |
+|----|---------|
+| Put the current arrangement in place of a built-in layout | Right-click its button, **Replace with the current arrangement…**, then **Replace**. Or **Save layout…**, type the built-in layout's name, **Replace built-in "…"…**, then **Replace**. |
+| Save a newer arrangement over yours | Right-click the button, **Replace with the current arrangement…**, then **Replace** on its row. |
+| See the built-in arrangement once | Right-click the button, **Apply the built-in layout**. The workload's menu in the tree also applies the built-in ones. |
+| Bring the built-in layout back | Right-click the button, **Bring the built-in back…**, then **Delete**. Renaming your layout in the list does the same and keeps your arrangement under the new name. |
+
+Things to know:
+
+- Your layout is listed under **Manage (N)…** with the mark `replaces built-in`, and
+  counts toward the 30. It has no second button among your own layouts.
+- The workload file is not changed. The replacement is stored with your other layouts.
+- The command palette and the shortcuts "Layout 1 to 4" follow the bar: they apply your
+  layout where you replaced a built-in one.
+- A built-in layout is computed from the roles each time; yours is the arrangement as
+  you saved it. After you add or remove a role in the workload file, save it again.
+- If `presets` in the workload file later drops or renames that built-in layout, your
+  layout stays, as an ordinary named layout with a button of its own.
 
 If a layout cannot be applied, a message says why and the panels stay as they were. If
 the list cannot be loaded, the bar shows **Layouts not loaded · retry**; hold the pointer

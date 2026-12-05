@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { INPUT_HINT, layoutHint } from '../../shared/src/layouthint.js';
 import { topBarCounts, workloadCrumb } from '../../shared/src/runstate.js';
 import { adoptTokenFromUrl, api, getToken, setToken, whenSignedOut } from './api.js';
-import { applyPreset, clearAll, mountDock, presetsOf, restoreInitial } from './dock.js';
-import { LayoutActions, LayoutsDialogView, NamedLayoutButtons } from './Layouts.js';
+import { clearAll, mountDock, presetsOf, restoreInitial } from './dock.js';
+import { LayoutActions, LayoutsDialogView, NamedLayoutButtons, PresetButtons } from './Layouts.js';
 import { NotifySwitch, startNotifications } from './notify.js';
 import { AssistPanel } from './panels.js';
 import { connectEvents, loadShortcuts, loadUi, useStore } from './store.js';
@@ -196,8 +196,8 @@ export function App(): React.ReactElement {
       <footer>
         <span className="dim">Layout for</span>
         <b>{active?.id ?? '—'}</b>
-        {active && presets.map((p) => <button key={p.name} onClick={() => applyPreset(active, p.layout)}>{p.name}</button>)}
-        {active && !active.error && <NamedLayoutButtons workload={active.id} />}
+        {active && <PresetButtons workload={active} presets={presets} />}
+        {active && !active.error && <NamedLayoutButtons workload={active.id} reserved={presets.map((p) => p.name)} />}
         <span className="spacer" />
         {active && !active.error && <LayoutActions workload={active.id} />}
         {active && !empty && <button title="Close all panels for a clean workspace" onClick={clearAll}>Clear all</button>}

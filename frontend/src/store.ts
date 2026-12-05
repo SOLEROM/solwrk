@@ -13,7 +13,8 @@ export interface MenuItem { label: string; run?: () => void; danger?: boolean; d
 /** The layouts saved under a name for one workload, as the bottom bar lists them. `error`: why the list could not be fetched. */
 export interface NamedLayouts { workload: string; items: NamedLayoutInfo[]; error: string | null }
 /** The open "Layouts" dialog: optionally with one layout's row already in a mode. */
-export interface LayoutsDialog { name?: string; mode?: 'rename' | 'update' | 'delete' }
+/** `builtin`: asking whether the current arrangement shall replace the built-in layout `name`. */
+export interface LayoutsDialog { name?: string; mode?: 'rename' | 'update' | 'delete' | 'builtin' }
 export interface Confirm { title: string; text: string; action: string; danger: boolean; run: () => void }
 /** A result that needs reading: what a team-wide action did role by role, when a part of it failed. */
 export interface Report { title: string; lines: { text: string; bad: boolean }[] }

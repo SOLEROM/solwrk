@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  LAYOUTS_MAX, MIGRATED_NAME, NAME_MAX, barSplit, cleanName, findLayout, infos, migrateLegacy, nameProblem,
+  LAYOUTS_MAX, MIGRATED_NAME, NAME_MAX, barSplit, cleanName, findLayout, infos, migrateLegacy, nameProblem, overrideOf, ownLayouts,
   putLayout, readStore, removeLayout, renameLayout, reorderLayout, type NamedStore,
 } from '../shared/src/namedlayouts.js';
 
@@ -36,8 +36,36 @@ describe('the name of a layout', () => {
     expect(nameProblem('Review 2', ['review'])).toBeNull();
   });
 
-  it('must not be the name of a built-in layout of the bar', () => {
+  it('is not taken from a built-in layout of the bar where those are given as reserved (a rename)', () => {
     expect(nameProblem('worker grid', [], ['Manager focus', 'Worker grid'])).toMatch(/built-in/);
+    expect(nameProblem('worker grid', [])).toBeNull(); // saving under it on purpose is allowed
+  });
+});
+
+describe('a layout saved under the name of a built-in one', () => {
+  const builtIns = ['Manager focus', 'Side by side'];
+  it('is stored like any other, whatever the capitals', () => {
+    const result = putLayout(store('Daily'), 'manager FOCUS', layout('x'), 5, false);
+    expect(result.ok && names(result.store)).toEqual(['Daily', 'manager FOCUS']);
+  });
+  it('stands in for that built-in layout, and only for that one', () => {
+    const list = infos(store('Daily', 'manager focus'));
+    expect(overrideOf('Manager focus', list)).toEqual({ name: 'manager focus', at: 2 });
+    expect(overrideOf('Side by side', list)).toBeNull();
+    expect(overrideOf('Manager focus', [])).toBeNull();
+  });
+  it('has no button of its own beside the others', () => {
+    const list = infos(store('Daily', 'manager focus', 'Wide', 'SIDE BY SIDE'));
+    expect(ownLayouts(list, builtIns).map((l) => l.name)).toEqual(['Daily', 'Wide']);
+    expect(ownLayouts(list, [])).toEqual(list); // the workload file names other built-ins now: all are its own again
+  });
+  it('gives the built-in one back when it is deleted or renamed', () => {
+    const before = store('Daily', 'Manager focus');
+    const removed = removeLayout(before, 'manager focus');
+    expect(removed.ok && overrideOf('Manager focus', infos(removed.store))).toBeNull();
+    const renamed = renameLayout(before, 'Manager focus', 'Mine');
+    expect(renamed.ok && overrideOf('Manager focus', infos(renamed.store))).toBeNull();
+    expect(renamed.ok && ownLayouts(infos(renamed.store), builtIns).map((l) => l.name)).toEqual(['Daily', 'Mine']);
   });
 });
 
